@@ -1,0 +1,253 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:393px;height:852px;overflow:hidden}
+body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;background:var(--bg);color:var(--text);-webkit-font-smoothing:antialiased;position:relative}
+.theme-a{--bg:#0a0b0d;--card:#14161a;--card2:#1c1f25;--line:#24272e;--text:#f4f5f7;--muted:#8a8f99;--accent:#c8f52e;--ink:#0a0b0d;--r:24px;--soft:rgba(200,245,46,.12)}
+.theme-b{--bg:#0d1220;--card:#161d2e;--card2:#1e2740;--line:#273250;--text:#f3efe8;--muted:#8d97ad;--accent:#ff8a3d;--ink:#1c0e04;--r:16px;--soft:rgba(255,138,61,.14)}
+.theme-c{--bg:#f4f2ec;--card:#ffffff;--card2:#f0ede5;--line:#e4e0d6;--text:#15171b;--muted:#777c86;--accent:#1d6b48;--ink:#ffffff;--r:18px;--soft:rgba(29,107,72,.10)}
+.status{height:54px;display:flex;align-items:flex-end;justify-content:space-between;padding:0 30px 8px;font-weight:600;font-size:16px}
+.status i{font-style:normal;font-size:12px;letter-spacing:1px;color:var(--text);opacity:.9}
+.screen{display:none;padding:6px 18px 0}
+body.s-today .screen.today,body.s-food .screen.food,body.s-gym .screen.gym{display:block}
+.eyebrow{font-size:13px;color:var(--muted);font-weight:500;margin-top:6px}
+h1{font-size:34px;font-weight:700;letter-spacing:-.6px;margin:2px 0 14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;margin-bottom:12px}
+.theme-c .card{box-shadow:0 1px 2px rgba(0,0,0,.04)}
+.lbl{font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.8px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.big{font-size:46px;font-weight:700;letter-spacing:-1.2px;line-height:1.05;font-variant-numeric:tabular-nums}
+.big small{font-size:17px;font-weight:500;color:var(--muted);letter-spacing:0;margin-left:4px}
+.sub{font-size:13px;color:var(--muted);margin-top:2px}
+.btn{background:var(--accent);color:var(--ink);font-weight:700;font-size:15px;border-radius:999px;padding:12px 18px;white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
+.theme-b .btn{border-radius:12px}
+.btn.ghost{background:var(--card2);color:var(--text);font-weight:600}
+.btn.wide{display:flex;justify-content:center;width:100%;margin-top:14px;padding:14px}
+.meter{margin-top:12px}
+.meter .row b{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
+.meter .row span{font-size:13px;color:var(--muted)}
+.bar{height:8px;border-radius:99px;background:var(--card2);margin-top:6px;overflow:hidden}
+.bar div{height:100%;border-radius:99px;background:var(--accent)}
+.mini{display:flex;gap:18px;margin-top:12px;font-size:13px;color:var(--muted)}
+.mini b{color:var(--text);font-weight:600}
+.dots{display:flex;gap:8px;margin-top:10px}
+.dots i{width:30px;height:30px;border-radius:50%;border:2px solid var(--line);display:flex;align-items:center;justify-content:center;font-style:normal;font-size:15px;font-weight:800;color:var(--ink)}
+.dots i.on{background:var(--accent);border-color:var(--accent)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.two .card{margin-bottom:0}
+.mid{font-size:26px;font-weight:700;letter-spacing:-.5px;margin-top:6px;font-variant-numeric:tabular-nums}
+.link{color:var(--accent);font-weight:600;font-size:13px;margin-top:8px}
+.theme-a .link{color:var(--accent)}
+/* food */
+.ask{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:10px 10px 10px 16px;margin-bottom:12px}
+.ask span{flex:1;color:var(--muted);font-size:15px}
+.rnd{width:44px;height:44px;border-radius:50%;background:var(--card2);display:flex;align-items:center;justify-content:center;color:var(--text)}
+.rnd.hot{background:var(--accent);color:var(--ink)}
+.heard{font-size:13px;color:var(--muted);margin:0 4px 12px;line-height:1.4}
+.heard b{color:var(--text);font-weight:500}
+.item{padding:12px 0;border-bottom:1px solid var(--line)}
+.item:first-of-type{padding-top:10px}
+.item .n{font-size:16px;font-weight:600}
+.item .w{font-size:13px;color:var(--muted);margin-top:2px}
+.item .k{font-size:15px;font-weight:600;text-align:right;font-variant-numeric:tabular-nums}
+.item .k small{display:block;font-size:12px;color:var(--muted);font-weight:500}
+.tag{display:inline-block;font-size:10.5px;font-weight:700;letter-spacing:.4px;padding:2px 7px;border-radius:6px;background:var(--soft);color:var(--accent);margin-left:6px;vertical-align:1px}
+.total{padding-top:12px}
+.total b{font-size:20px;font-weight:700}
+.total span{font-size:13px;color:var(--muted)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.chip{background:var(--card);border:1px solid var(--line);border-radius:999px;padding:9px 14px;font-size:14px;font-weight:500}
+.theme-b .chip{border-radius:10px}
+/* gym */
+.week{display:flex;justify-content:space-between;margin-top:12px}
+.week div{text-align:center;font-size:11px;color:var(--muted);font-weight:600}
+.week i{display:block;width:34px;height:34px;border-radius:50%;border:2px solid var(--line);margin-top:6px}
+.week i.on{background:var(--accent);border-color:var(--accent)}
+.week i.now{border-color:var(--accent)}
+.ex{padding:12px 0;border-bottom:1px solid var(--line)}
+.ex:last-child{border-bottom:0;padding-bottom:0}
+.ex .n{font-size:16px;font-weight:600}
+.sets{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+.set{background:var(--card2);border-radius:10px;padding:7px 11px;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
+.set.add{background:var(--soft);color:var(--accent)}
+.last{font-size:12.5px;color:var(--muted);margin-top:6px}
+.chev{color:var(--muted);font-size:20px}
+
+.panel .top{display:flex;align-items:flex-end;justify-content:space-between}
+.panel .cal{font-size:40px;font-weight:700;letter-spacing:-1px;line-height:1;font-variant-numeric:tabular-nums}
+.panel .cal small{font-size:15px;font-weight:500;color:var(--muted);letter-spacing:0;margin-left:6px}
+.panel .left{font-size:14px;font-weight:700;color:var(--accent)}
+.mac{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+.mac .v{font-size:19px;font-weight:700;margin-top:4px;font-variant-numeric:tabular-nums}
+.mac .v small{font-size:12.5px;font-weight:500;color:var(--muted)}
+.mac .bar{height:6px}
+.mac .l{font-size:12px;color:var(--muted);margin-top:5px}
+.meal{padding:12px 0;border-bottom:1px solid var(--line)}
+.meal:last-child{border-bottom:0;padding-bottom:2px}
+.meal .n{font-size:15.5px;font-weight:600}
+.meal .w{font-size:12.5px;color:var(--muted);margin-top:2px}
+.meal .k{font-size:15px;font-weight:600;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.meal .k small{display:block;font-size:12px;color:var(--muted);font-weight:500}
+.dim,.sheet{display:none}
+body.s-foodsheet .screen.food{display:block}
+body.s-foodsheet .dim{display:block;position:absolute;inset:0;background:rgba(0,0,0,.62)}
+body.s-foodsheet .sheet{display:block;position:absolute;left:0;right:0;bottom:0;background:var(--card);border:1px solid var(--line);border-radius:30px 30px 0 0;padding:10px 20px 44px}
+.grab{width:40px;height:5px;border-radius:5px;background:var(--line);margin:0 auto 14px}
+.sheet h2{font-size:22px;font-weight:700;letter-spacing:-.3px}
+.sheet .heard{margin:6px 0 4px}
+.sheet .btns{display:flex;gap:10px;margin-top:16px}
+.sheet .btns .btn{flex:1;justify-content:center;padding:15px}
+.sheet .btns .ghost{flex:0 0 110px}
+.edit{color:var(--accent);font-weight:600}
+body.s-foodsheet .nav,body.s-foodsheet .home{display:none}
+body.s-todaylogged .screen.today{display:block}
+.toast{display:none;position:absolute;left:22px;right:22px;bottom:108px;background:var(--text);color:var(--bg);border-radius:18px;padding:15px 18px;font-size:15px;font-weight:600;align-items:center;justify-content:space-between;box-shadow:0 10px 30px rgba(0,0,0,.5)}
+.toast b{font-weight:700;text-decoration:underline}
+body.s-todaylogged .toast{display:flex}
+.btn.done{background:var(--soft);color:var(--accent)}
+.gear{position:absolute;right:20px;top:66px;width:42px;height:42px;border-radius:50%;background:var(--card);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;color:var(--muted)}
+.gear svg{width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.day{display:inline-flex;align-items:center;gap:10px}
+.day i{font-style:normal;font-size:18px;color:var(--text);opacity:.8}
+.gymrow .cnt{font-size:26px;font-weight:700;letter-spacing:-.5px;text-align:right;font-variant-numeric:tabular-nums}
+.gymrow .cnt small{display:block;font-size:13px;font-weight:600;color:var(--accent);letter-spacing:0;margin-top:2px}
+.sheet.plus{display:none}
+body.s-plus .screen.today{display:block}
+body.s-plus .dim{display:block;position:absolute;inset:0;background:rgba(0,0,0,.62)}
+body.s-plus .sheet.plus{display:block;position:absolute;left:0;right:0;bottom:0;background:var(--card);border:1px solid var(--line);border-radius:30px 30px 0 0;padding:10px 20px 44px}
+body.s-plus .nav,body.s-plus .home,body.s-plus .gear{display:none}
+.sheet.plus .ask{background:var(--card2);margin-top:14px}
+.sheet.plus .chip{background:var(--card2)}
+.short{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px}
+.short .btn{justify-content:center;padding:15px}
+body.s-progress .screen.progress{display:block}
+.tabs{display:flex;gap:6px;background:var(--card2);border-radius:999px;padding:4px;margin-top:2px}
+.tabs div{flex:1;text-align:center;font-size:13px;font-weight:600;color:var(--muted);padding:7px 0;border-radius:999px}
+.tabs .on{background:var(--accent);color:var(--ink)}
+.legend{display:flex;gap:14px;font-size:11.5px;color:var(--muted);margin-top:8px;flex-wrap:wrap}
+.legend i{display:inline-block;width:14px;height:3px;border-radius:3px;vertical-align:middle;margin-right:5px}
+.tiles{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:8px;margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+.tiles .v{font-size:19px;font-weight:700;margin-top:3px;font-variant-numeric:tabular-nums}
+.tiles .lbl{font-size:10.5px}
+.pace{font-size:13.5px;margin-top:12px;color:var(--text)}
+.pace b{color:var(--accent)}
+.wk{display:flex;align-items:flex-end;gap:10px;height:74px;margin-top:12px}
+.wk div{flex:1;text-align:center;font-size:10.5px;color:var(--muted);font-weight:600;position:relative;height:100%}
+.wk i{position:absolute;left:0;right:0;bottom:16px;border-radius:6px;background:var(--accent)}
+.wk span{position:absolute;left:0;right:0;bottom:0}
+.wk em{position:absolute;left:0;right:0;font-style:normal;color:var(--text);font-size:10.5px}
+/* nav */
+.nav{position:absolute;left:0;right:0;bottom:0;display:flex}
+.nav div{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:var(--muted);font-size:10.5px;font-weight:600}
+.nav svg{width:25px;height:25px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.nav .on{color:var(--accent)}
+.theme-c .nav .on{color:var(--accent)}
+.plus svg{width:26px;height:26px;stroke:var(--ink);stroke-width:2.6;fill:none;stroke-linecap:round}
+/* A: floating pill, icons only, centre + */
+.theme-a .nav{left:22px;right:22px;bottom:26px;height:66px;background:rgba(28,31,37,.96);border:1px solid var(--line);border-radius:999px;align-items:center;padding:0 10px}
+.theme-a .nav span{display:none}
+.theme-a .nav .plus{flex:0 0 58px;height:58px;border-radius:50%;background:var(--accent);justify-content:center;margin:0 6px}
+.theme-a .nav .on{color:var(--text)}
+.theme-a .nav .on svg{stroke:var(--accent)}
+/* B: full bar with labels, active marker line */
+.theme-b .nav{height:86px;background:#111829;border-top:1px solid var(--line);padding-top:10px}
+.theme-b .nav .plus{display:none}
+.theme-b .nav div{position:relative}
+.theme-b .nav .on:before{content:"";position:absolute;top:-11px;width:34px;height:3px;border-radius:3px;background:var(--accent)}
+/* C: light bar with labels + floating + */
+.theme-c .nav{height:86px;background:rgba(255,255,255,.94);border-top:1px solid var(--line);padding-top:10px}
+.theme-c .nav .plus{position:absolute;right:18px;top:-74px;width:58px;height:58px;border-radius:50%;background:var(--accent);justify-content:center;flex:none;box-shadow:0 6px 18px rgba(29,107,72,.35)}
+.home{position:absolute;bottom:8px;left:50%;width:134px;height:5px;margin-left:-67px;border-radius:5px;background:var(--text);opacity:.85}
+.theme-a .home{opacity:.5}
+</style></head><body>
+<div class="status"><span>9:41</span><i>●●●● ▮</i></div>
+
+<div class="screen today">
+  <div class="eyebrow">Tuesday, December 1</div><h1>Today</h1>
+  <div class="card"><div class="row"><div><div class="lbl">Weight</div><div class="big">196.4<small>lb</small></div><div class="sub">Target 190–191</div></div><div class="btn">Log weight</div></div></div>
+  <div class="card"><div class="lbl">Food</div>
+    <div class="meter"><div class="row"><b>1,093</b><span>of 3,250 cal</span></div><div class="bar"><div style="width:34%"></div></div></div>
+    <div class="meter"><div class="row"><b>98 g</b><span>of 195 g protein</span></div><div class="bar"><div style="width:50%"></div></div></div>
+    <div class="mini"><span>Carbs <b>139</b> of 415 g</span><span>Fat <b>12</b> of 90 g</span></div></div>
+  <div class="card"><div class="row gymrow"><div><div class="lbl">Gym this week</div><div class="dots"><i class="on">✓</i><i></i><i></i></div></div><div class="cnt">1 of 3<small style="color:var(--muted);font-weight:500">this week</small></div></div><div class="sub" style="margin-top:10px">Fills in when you log a set, or tap a circle.</div></div>
+  <div class="two">
+    <div class="card"><div class="lbl">Fasting</div><div class="mid">14h 20m</div><div class="link">End fast · Edit start</div></div>
+    <div class="card"><div class="lbl">Smoke-free</div><div class="mid">Day 4</div><div class="sub">since Nov 28</div></div>
+  </div>
+</div>
+
+<div class="screen food">
+  <div class="eyebrow"><span class="day"><i>‹</i>Tuesday, December 1<i>›</i></span></div><h1>Food</h1>
+  <div class="card panel"><div class="lbl">Calories today</div>
+    <div class="top" style="margin-top:8px"><div class="cal">1,093<small>of 3,250</small></div><div class="left">2,157 left</div></div>
+    <div class="bar" style="margin-top:12px;height:10px"><div style="width:34%"></div></div>
+    <div class="mac">
+      <div><div class="lbl">Protein</div><div class="v">98<small> / 195 g</small></div><div class="bar"><div style="width:50%"></div></div><div class="l">97 g left</div></div>
+      <div><div class="lbl">Carbs</div><div class="v">139<small> / 415 g</small></div><div class="bar"><div style="width:33%"></div></div><div class="l">276 g left</div></div>
+      <div><div class="lbl">Fat</div><div class="v">12<small> / 90 g</small></div><div class="bar"><div style="width:13%"></div></div><div class="l">78 g left</div></div>
+    </div></div>
+  <div class="card" style="padding-top:12px;padding-bottom:12px"><div class="lbl">Eaten today</div>
+    <div class="meal row"><div><div class="n">Chicken breast, white rice</div><div class="w">12:30 PM · 250 g raw, 200 g cooked</div></div><div class="k">560 cal<small>61 P · 56 C · 7 F</small></div></div>
+    <div class="meal row"><div><div class="n">Egg whites, oatmeal, banana</div><div class="w">8:10 AM · tap to edit</div></div><div class="k">533 cal<small>37 P · 83 C · 5 F</small></div></div>
+  </div>
+  <div class="sub" style="text-align:center;margin-top:6px">Tap + to add food</div>
+</div>
+
+<div class="screen gym">
+  <div class="eyebrow">1 of 3 this week</div><h1>Gym</h1>
+  <div class="card"><div class="lbl">Today’s session</div>
+    <div class="ex"><div class="n">Dips</div><div class="sets"><div class="set">BW × 12</div><div class="set">BW × 10</div><div class="set add">+ Same again</div></div><div class="last">First time since the reset</div></div>
+    <div class="ex"><div class="n">Lat Pulldown</div><div class="sets"><div class="set">120 × 10</div><div class="set add">+ Same again</div></div><div class="last">Last time: 115 × 10</div></div></div>
+  <div class="card" style="padding-top:6px;padding-bottom:6px">
+    <div class="ex row"><div><div class="n">Incline DB Press</div><div class="last" style="margin-top:2px">No sets yet</div></div><div class="chev">›</div></div>
+    <div class="ex row"><div><div class="n">Shoulder Barbell Press</div><div class="last" style="margin-top:2px">No sets yet</div></div><div class="chev">›</div></div>
+    <div class="ex row"><div><div class="n">Weighted Pull-ups</div><div class="last" style="margin-top:2px">No sets yet</div></div><div class="chev">›</div></div></div>
+</div>
+
+<div class="screen progress">
+  <div class="eyebrow">Since December 1 · sample data</div><h1>Progress</h1>
+  <div class="card"><div class="row"><div class="lbl">Weight</div></div>
+    <div class="tabs" style="margin-top:10px"><div>2W</div><div>1M</div><div class="on">All</div></div>
+    <div id="chart" style="margin-top:10px"></div>
+    <div class="legend"><span><i style="background:var(--accent)"></i>Trend (7-day)</span><span><i style="background:var(--muted);width:6px;height:6px;border-radius:50%"></i>Daily weigh-in</span><span><i style="background:var(--soft);height:9px"></i>Target 190–191</span></div>
+    <div class="tiles"><div><div class="lbl">Today</div><div class="v">192.6</div></div><div><div class="lbl">Trend</div><div class="v">192.9</div></div><div><div class="lbl">Since Dec 1</div><div class="v">−3.5</div></div><div><div class="lbl">Per week</div><div class="v">−0.9</div></div></div>
+    <div class="pace">On this pace you reach <b>190–191 around Jan 30</b>.</div></div>
+  <div class="two">
+    <div class="card"><div class="lbl">Calories / day</div><div class="wk"><div><em style="bottom:72px">3.2k</em><i style="height:52px"></i><span>D1</span></div><div><em style="bottom:70px">3.1k</em><i style="height:50px"></i><span>D8</span></div><div><em style="bottom:64px">2.8k</em><i style="height:44px"></i><span>D15</span></div><div><em style="bottom:60px">2.6k</em><i style="height:40px"></i><span>D22</span></div></div></div>
+    <div class="card"><div class="lbl">Gym / week</div><div class="wk"><div><em style="bottom:68px">3</em><i style="height:48px"></i><span>D1</span></div><div><em style="bottom:52px">2</em><i style="height:32px"></i><span>D8</span></div><div><em style="bottom:68px">3</em><i style="height:48px"></i><span>D15</span></div><div><em style="bottom:68px">3</em><i style="height:48px"></i><span>D22</span></div></div></div>
+  </div>
+</div>
+<div class="dim"></div>
+<div class="sheet"><div class="grab"></div><h2>Check before saving</h2>
+  <div class="heard">Heard: <b>“300 grams raw chicken breast, 200 grams cooked rice and a banana”</b></div>
+  <div class="item row"><div><div class="n">Chicken breast<span class="tag">USDA</span></div><div class="w">300 g · raw · <span class="edit">change</span></div></div><div class="k">360 cal<small>68 P · 0 C · 8 F</small></div></div>
+  <div class="item row"><div><div class="n">White rice<span class="tag">MY FOODS</span></div><div class="w">200 g · cooked · <span class="edit">change</span></div></div><div class="k">260 cal<small>5 P · 56 C · 1 F</small></div></div>
+  <div class="item row"><div><div class="n">Banana<span class="tag">MY FOODS</span></div><div class="w">1 medium · 118 g · <span class="edit">change</span></div></div><div class="k">105 cal<small>1 P · 27 C · 0 F</small></div></div>
+  <div class="total row"><div><b>725 cal</b></div><span>74 P · 83 C · 9 F</span></div>
+  <div class="sub" style="margin-top:8px">After saving: 1,818 of 3,250 cal · 172 of 195 g protein</div>
+  <div class="btns"><div class="btn ghost">Cancel</div><div class="btn">Save meal</div></div>
+</div>
+<div class="toast"><span>✓ Gym session logged</span><b>Undo</b></div>
+<div class="gear"><svg viewBox="0 0 24 24"><path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.4"/><circle cx="8" cy="16" r="2.4"/></svg></div>
+<div class="sheet plus"><div class="grab"></div><h2>Add food</h2>
+  <div class="ask"><span>Say, type or snap what you ate</span>
+    <div class="rnd" style="background:var(--line);color:#f4f5f7"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="3"/><circle cx="12" cy="13.5" r="3.5"/><path d="M9 7l1.5-3h3L15 7"/></svg></div>
+    <div class="rnd hot"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></div></div>
+  <div class="lbl" style="margin:4px 4px 0">My foods</div>
+  <div class="chips"><div class="chip">Egg whites</div><div class="chip">Oatmeal</div><div class="chip">Chicken breast</div><div class="chip">White rice</div><div class="chip">Banana</div></div>
+</div>
+<div class="nav">
+  <div data-s="today"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/></svg><span>Today</span></div>
+  <div data-s="food"><svg viewBox="0 0 24 24"><path d="M4 11h16a8 8 0 0 1-16 0zM9 7c0-1.5 1-1.5 1-3M14 7c0-1.5 1-1.5 1-3"/></svg><span>Food</span></div>
+  <div class="plus"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></div>
+  <div data-s="gym"><svg viewBox="0 0 24 24"><path d="M7 8v8M4 10v4M17 8v8M20 10v4M7 12h10"/></svg><span>Gym</span></div>
+  <div data-s="progress"><svg viewBox="0 0 24 24"><path d="M4 19h16M5 15l4-4 3 3 6-7"/></svg><span>Progress</span></div>
+</div>
+<div class="home"></div>
+<script>
+const q=new URLSearchParams(location.search);const t=q.get('t')||'a',s=q.get('s')||'today';
+document.body.classList.add('theme-'+t,'s-'+s);
+if(s==='todaylogged'){const c=document.querySelector('.today .dots');c.children[1].classList.add('on');c.children[1].textContent='✓';const b=c.closest('.row').querySelector('.btn');b.textContent='Logged today ✓';b.classList.add('done');c.parentElement.querySelector('.sub').innerHTML='<span style="white-space:nowrap">2 of 3 · <span class="edit">Change goal</span></span>';}
+(function(){const el=document.getElementById('chart');if(!el)return;const W=321,H=190,pl=30,pr=8,pt=8,pb=20;let seed=7;const rnd=()=>{seed=(seed*16807)%2147483647;return seed/2147483647};const n=45,raw=[];for(let i=0;i<n;i++){const base=i<12?196.4-0.03*i:196.0-0.125*(i-12);raw.push(+(base+(rnd()-0.5)*1.5).toFixed(1));}raw[0]=196.4;const tr=raw.map((_,i)=>{const a=raw.slice(Math.max(0,i-6),i+1);return a.reduce((x,y)=>x+y,0)/a.length});const lo=189,hi=198;const X=i=>pl+i/(n-1)*(W-pl-pr),Y=v=>pt+(hi-v)/(hi-lo)*(H-pt-pb);let g='';for(const v of [190,192,194,196,198]){g+=`<line x1="${pl}" x2="${W-pr}" y1="${Y(v)}" y2="${Y(v)}" stroke="#24272e" stroke-width="1"/><text x="${pl-6}" y="${Y(v)+4}" fill="#8a8f99" font-size="10" text-anchor="end">${v}</text>`;}g+=`<rect x="${pl}" y="${Y(191)}" width="${W-pl-pr}" height="${Y(190)-Y(191)}" fill="rgba(200,245,46,.16)"/>`;const mx=X(14);g+=`<line x1="${mx}" x2="${mx}" y1="${pt}" y2="${H-pb}" stroke="#8a8f99" stroke-width="1" stroke-dasharray="3 4"/><text x="${mx+5}" y="${pt+10}" fill="#8a8f99" font-size="9.5">target → 2,900 cal</text>`;g+=raw.map((v,i)=>`<circle cx="${X(i)}" cy="${Y(v)}" r="2" fill="#6b707a"/>`).join('');g+=`<path d="${tr.map((v,i)=>(i?'L':'M')+X(i).toFixed(1)+' '+Y(v).toFixed(1)).join(' ')}" fill="none" stroke="#c8f52e" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`;g+=`<circle cx="${X(n-1)}" cy="${Y(tr[n-1])}" r="5" fill="#c8f52e" stroke="#14161a" stroke-width="2.5"/>`;[[0,'Dec 1'],[14,'Dec 15'],[31,'Jan 1'],[44,'Jan 14']].forEach(([i,t])=>{g+=`<text x="${X(i)}" y="${H-4}" fill="#8a8f99" font-size="10" text-anchor="${i===0?'start':i===44?'end':'middle'}">${t}</text>`});el.innerHTML=`<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${g}</svg>`;})();
+document.querySelectorAll('.nav [data-s]').forEach(d=>{if(d.dataset.s===s||(s==='foodsheet'&&d.dataset.s==='food')||((s==='todaylogged'||s==='plus')&&d.dataset.s==='today'))d.classList.add('on')});
+</script></body></html>
