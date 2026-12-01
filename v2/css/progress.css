@@ -1,1 +1,63 @@
-/* progress page styles (owner: progress helper). Use the tokens from app.css. */
+/* Progress page (owner: progress helper). Tokens come from app.css. */
+
+/* ---------- weight card ---------- */
+.pg-tabs { margin-top: 12px; }
+.pg-readout { min-height: 20px; margin-top: 12px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pg-readout b { color: var(--text); font-weight: 700; }
+.pg-chart { margin-top: 4px; touch-action: pan-y; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; line-height: 0; }
+.pg-chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.pg-bars { margin-top: 6px; line-height: 0; }
+.pg-bars svg { display: block; width: 100%; height: auto; }
+.pg-empty { color: var(--muted); font-size: 15px; line-height: 1.4; margin-top: 10px; }
+.pg-note { color: var(--muted); font-size: 14px; line-height: 1.4; margin-top: 14px; }
+.pg-pace { font-size: 16px; line-height: 1.35; margin-top: 14px; }
+.pg-pace b { color: var(--accent); font-weight: 700; }
+
+.pg-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 12px; font-size: 12.5px; color: var(--muted); }
+.pg-legend span { display: inline-flex; align-items: center; gap: 7px; }
+.pg-legend .sw { display: inline-block; flex: none; }
+.pg-legend .line { width: 18px; height: 3px; border-radius: 3px; background: var(--accent); }
+.pg-legend .line.thin { height: 2px; background: var(--text); opacity: .5; }
+.pg-legend .dotsw { width: 7px; height: 7px; border-radius: 50%; background: #6b707a; }
+.pg-legend .bandsw { width: 16px; height: 10px; border-radius: 3px; background: rgba(200, 245, 46, .22); }
+
+.pg-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.pg-tiles .lbl { font-size: 10.5px; letter-spacing: .6px; white-space: nowrap; }
+.pg-tiles .v { font-size: 19px; font-weight: 700; margin-top: 3px; font-variant-numeric: tabular-nums; }
+
+.pg-line { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 14px; color: var(--muted); }
+.pg-line b { color: var(--text); font-weight: 700; font-variant-numeric: tabular-nums; }
+.pg-delta { color: var(--accent); font-weight: 700; font-variant-numeric: tabular-nums; }
+.pg-streak { color: var(--text); }
+
+/* ---------- lists (weight log, exercises) ---------- */
+.pg-list { margin-top: 6px; }
+.pg-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 54px;
+  padding: 8px 0; border-bottom: 1px solid var(--line); text-align: left; font-size: 16px;
+}
+.pg-row:last-child { border-bottom: 0; }
+.pg-row b { font-weight: 600; display: block; }
+.pg-row small { display: block; font-size: 12.5px; color: var(--muted); margin-top: 2px; font-variant-numeric: tabular-nums; }
+.pg-val { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pg-val small { font-weight: 500; }
+.pg-sets { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.pg-sets i { font-style: normal; background: var(--card2); border-radius: 999px; padding: 4px 10px; font-size: 14px; font-variant-numeric: tabular-nums; }
+
+/* ---------- SVG charts (lib/chart.js) ---------- */
+.ch-grid { stroke: var(--line); stroke-width: 1; }
+.ch-t { fill: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
+.ch-mt { font-size: 9.5px; }
+.ch-v { paint-order: stroke; stroke: var(--card); stroke-width: 3px; stroke-linejoin: round; fill: var(--text); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ch-band { fill: rgba(200, 245, 46, .16); }
+.ch-marker { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 4; }
+.ch-dot { fill: #6b707a; }
+.ch-trend { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.ch-trend30 { fill: none; stroke: var(--text); opacity: .5; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ch-end { fill: var(--accent); stroke: var(--card); stroke-width: 2.5; }
+.ch-bar { fill: var(--accent); }
+.ch-goal { stroke: var(--text); opacity: .55; stroke-width: 1.5; stroke-dasharray: 4 4; }
+.ch-cursor.off, .ch-cursor .off { display: none; }
+.ch-cur-line { stroke: var(--text); opacity: .45; stroke-width: 1; }
+.ch-cur-dot { fill: var(--text); stroke: var(--card); stroke-width: 1.5; }
+.ch-cur-trend { fill: var(--accent); stroke: var(--card); stroke-width: 2; }
