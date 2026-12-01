@@ -79,6 +79,13 @@ export async function analysePhoto(file, caption, foods) {
 }
 
 /** [{ fdc_id, description, food }] */
+/** Speech to text for a recorded meal description. Returns the words (may be ''). */
+export async function transcribe(blob) {
+  const audioBase64 = await blobToBase64(blob);
+  const r = await call('/api/food/transcribe', { method: 'POST', body: { audioBase64, mimeType: blob.type || 'audio/mp4' }, timeoutMs: 45000 });
+  return String((r && r.text) || '').trim();
+}
+
 export async function searchFoods(q, state) {
   const qs = new URLSearchParams({ q });
   if (state === 'raw' || state === 'cooked' || state === 'na') qs.set('state', state);

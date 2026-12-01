@@ -68,6 +68,7 @@ const api = { calls: [], photoMeta: null };
 function canned(req, body) {
   const u = new globalThis.URL(req.url());
   if (u.pathname === '/api/health') return { ok: true, version: 'test' };
+  if (u.pathname === '/api/food/transcribe') return { text: body && body.audioBase64 ? 'voice porridge' : '' };
   if (u.pathname === '/api/food/search') {
     const state = u.searchParams.get('state');
     const list = state === 'cooked' ? [F.chickenCooked] : [F.chicken, F.thigh];
@@ -164,14 +165,26 @@ try {
   await shot('00-add-sheet-empty');
 
   console.log('[3] Voice button never dead');
-  await page.evaluate(() => { window.SpeechRecognition = undefined; window.webkitSpeechRecognition = undefined; });
+  await page.evaluate(() => { window.__realGUM = navigator.mediaDevices && navigator.mediaDevices.getUserMedia; Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: undefined }); });
   await click('#fdMic');
-  ck('no recognition: hint shown', (await text('#fdNote')).includes('Tap the mic on your keyboard to dictate'));
-  ck('no recognition: text box focused', await page.evaluate(() => document.activeElement && document.activeElement.id === 'fdText'));
-  await page.evaluate(() => { window.webkitSpeechRecognition = class { start() { setTimeout(() => this.onerror({ error: 'not-allowed' }), 30); } stop() {} }; });
+  ck('no microphone: hint shown', (await text('#fdNote')).includes('Tap the mic on your keyboard to dictate'));
+  ck('no microphone: text box focused', await page.evaluate(() => document.activeElement && document.activeElement.id === 'fdText'));
+  await page.evaluate(() => { Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: () => Promise.reject(Object.assign(new Error('no'), { name: 'NotAllowedError' })) } }); });
   await page.evaluate(() => document.getElementById('fdNote').hidden = true);
   await click('#fdMic');
-  ck('recognition errors: falls back to the keyboard hint', !!(await hasText('#fdNote', 'Tap the mic on your keyboard')));
+  ck('microphone refused: says how to allow it', !!(await hasText('#fdNote', 'not allowed to use the microphone')));
+  // a fake microphone + recorder for the rest of the run: each recording yields one 2 KB chunk
+  await page.evaluate(() => {
+    window.__tracksStopped = 0;
+    const stream = () => ({ getTracks: () => [{ stop: () => { window.__tracksStopped += 1; } }] });
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => stream() } });
+    window.MediaRecorder = class {
+      static isTypeSupported(t) { return t === 'audio/mp4'; }
+      constructor(_s, o) { this.mimeType = (o && o.mimeType) || 'audio/mp4'; this.state = 'inactive'; }
+      start() { this.state = 'recording'; }
+      stop() { this.state = 'inactive'; this.ondataavailable({ data: new Blob([new Uint8Array(2048)], { type: this.mimeType }) }); setTimeout(() => this.onstop(), 10); }
+    };
+  });
 
   console.log('[4] Add by text -> confirm -> change grams -> save');
   await typeMeal('300 grams raw chicken breast, 200 grams cooked rice and a banana');
@@ -382,9 +395,13 @@ try {
   ck('past day is empty and next arrow works', (await text('#view-food')).includes('Nothing logged this day') && !(await page.$eval('[data-act="next"]', (b) => b.disabled)));
   await openPlus();
   ck('sheet says "Adding to <day>"', (await text('.sheet-body')).includes('Adding to'));
-  await page.evaluate(() => { window.webkitSpeechRecognition = class { start() { setTimeout(() => { this.onresult({ results: [[{ transcript: 'voice porridge' }]] }); this.onend(); }, 40); } stop() {} }; });
+  await click('#fdMic');
+  ck('mic tap starts recording', await page.$eval('#fdMic', (b) => b.classList.contains('listening')) && !!(await hasText('#fdNote', 'Listening')));
+  await new Promise((r) => setTimeout(r, 900));
   await click('#fdMic');
   ck('voice result goes to the AI', await confirmOpen());
+  ck('transcribed words shown as Heard', await page.evaluate(() => [...document.querySelectorAll('.sheet-body')].pop().innerText.includes('voice porridge')));
+  ck('microphone released after recording', await page.evaluate(() => window.__tracksStopped >= 1));
   ck('confirm names the past day', (await text('.sheet-body')).includes('Adding to'));
   await page.evaluate(() => { const b = document.getElementById('fdSave'); b.click(); b.click(); });
   const past = await waitFor(async () => { const r = await dbFood(`and day='${YESTERDAY}'`); return r.length ? r : null; });

@@ -218,9 +218,10 @@ function openLabelSheet({ food, perContainer, day, onDone }) {
 export function open({ day } = {}) {
   const target = day || today();
   let closed = false;
+  let cleanupVoice = () => {};
   sheet({
     title: 'Add food',
-    onClose: () => { closed = true; },
+    onClose: () => { closed = true; cleanupVoice(); },
     render(body, close) {
       // One chip per food: its raw and cooked versions share it (the amount sheet has the raw/cooked switch),
       // and the chip opens whichever he usually means.
@@ -257,7 +258,6 @@ export function open({ day } = {}) {
       const input = $('fdText');
       let working = false;
       let voiceText = null;
-      let rec = null;
 
       const note = (text, isError) => {
         $('fdNote').hidden = !text;
@@ -324,46 +324,89 @@ export function open({ day } = {}) {
         }, 'Looking at your photo…');
       };
 
-      // voice: the browser's own recognition when it works; otherwise the keyboard's dictation key
+      // voice: record the whole description (a pause or a stumble never cuts it off), transcribe it on the server,
+      // show the words in the box, then check the meal like typed text. Tap the mic again to stop.
       const fallbackDictation = (msg) => {
         input.focus();
         note(msg || DICTATE_HINT);
       };
-      const startVoice = () => {
-        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-        if (!SR) return fallbackDictation();
-        if (rec) { rec.stop(); return; }
-        let failed = false;
-        try {
-          rec = new SR();
-          rec.lang = 'en-US';
-          rec.interimResults = true;
-          rec.continuous = false;
-          rec.onresult = (e) => {
-            let t = '';
-            for (const r of e.results) t += r[0].transcript;
-            input.value = t;
-            updateGo();
-          };
-          rec.onerror = (e) => {
-            failed = true;
-            if (e.error === 'no-speech') note('I did not hear anything. Tap the mic and try again.');
-            else if (e.error !== 'aborted') fallbackDictation();
-          };
-          rec.onend = () => {
-            rec = null;
-            $('fdMic').classList.remove('listening');
-            if (!failed && input.value.trim() && !closed) { voiceText = input.value.trim(); submit(); }
-          };
-          note('Listening… tap the mic again when you are done');
-          $('fdMic').classList.add('listening');
-          rec.start();
-        } catch {
-          rec = null;
-          $('fdMic').classList.remove('listening');
-          fallbackDictation();
-        }
+      const recState = { rec: null, stream: null, chunks: [], timer: null, started: 0, tick: null, cancelled: false };
+      const micLabel = (listening) => {
+        $('fdMic').classList.toggle('listening', listening);
+        $('fdMic').setAttribute('aria-label', listening ? 'Stop recording' : 'Dictate');
       };
+      const stopTracks = () => {
+        if (recState.stream) recState.stream.getTracks().forEach((t) => t.stop());
+        recState.stream = null;
+        clearTimeout(recState.timer); clearInterval(recState.tick);
+        recState.timer = null; recState.tick = null;
+      };
+      const pickType = () => {
+        if (!window.MediaRecorder || !MediaRecorder.isTypeSupported) return '';
+        return ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find((t) => MediaRecorder.isTypeSupported(t)) || '';
+      };
+      const finishRecording = async (blob) => {
+        if (closed) return;
+        if (!blob || blob.size < 800 || Date.now() - recState.started < 600) {
+          note('That was too short. Tap the mic and say the whole meal.');
+          return;
+        }
+        await handle(async () => {
+          const words = await api.transcribe(blob);
+          if (closed) return;
+          if (!words) { note('I did not catch any words. Tap the mic and try again, or type it.'); return; }
+          input.value = words;
+          input.dispatchEvent(new Event('input'));
+          voiceText = words;
+        }, 'Writing down what you said…');
+        if (!closed && voiceText && input.value.trim() === voiceText) submit();
+      };
+      const stopVoice = () => {
+        const r = recState.rec;
+        if (r && r.state !== 'inactive') r.stop(); // onstop does the rest
+        else { recState.rec = null; stopTracks(); micLabel(false); }
+      };
+      const startVoice = async () => {
+        if (recState.rec) return stopVoice();
+        if (working) return;
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) return fallbackDictation();
+        note('');
+        let stream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+        } catch (e) {
+          return fallbackDictation(e && e.name === 'NotAllowedError'
+            ? 'Physiq is not allowed to use the microphone. Allow it in Settings, or use the mic on your keyboard.'
+            : DICTATE_HINT);
+        }
+        if (closed) { stream.getTracks().forEach((t) => t.stop()); return; }
+        const type = pickType();
+        let rec;
+        try {
+          rec = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 64000 } : undefined);
+        } catch {
+          stream.getTracks().forEach((t) => t.stop());
+          return fallbackDictation();
+        }
+        Object.assign(recState, { rec, stream, chunks: [], started: Date.now(), cancelled: false });
+        rec.ondataavailable = (e) => { if (e.data && e.data.size) recState.chunks.push(e.data); };
+        rec.onerror = () => { recState.cancelled = true; };
+        rec.onstop = () => {
+          const parts = recState.chunks;
+          const cancelled = recState.cancelled;
+          recState.rec = null; recState.chunks = [];
+          stopTracks(); micLabel(false);
+          if (cancelled || closed) { if (!closed) note('The recording stopped unexpectedly. Tap the mic to try again.', true); return; }
+          finishRecording(new Blob(parts, { type: rec.mimeType || type || 'audio/mp4' }));
+        };
+        rec.start(1000);
+        micLabel(true);
+        const show = () => { const s = Math.floor((Date.now() - recState.started) / 1000); note(`Listening… ${s}s · tap the mic when you are done`); };
+        show();
+        recState.tick = setInterval(show, 1000);
+        recState.timer = setTimeout(stopVoice, 120000); // never record forever
+      };
+      cleanupVoice = () => { if (recState.rec) { recState.cancelled = true; try { recState.rec.stop(); } catch {} } stopTracks(); };
 
       input.addEventListener('input', () => { input.style.height = 'auto'; input.style.height = `${Math.min(input.scrollHeight, 96)}px`; updateGo(); voiceText = voiceText === input.value.trim() ? voiceText : null; });
       input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } });
