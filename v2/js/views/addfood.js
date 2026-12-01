@@ -222,12 +222,26 @@ export function open({ day } = {}) {
     title: 'Add food',
     onClose: () => { closed = true; },
     render(body, close) {
-      const foods = store.all('foods').filter((f) => !f.archived)
-        .sort((a, b) => (Number(b.use_count) || 0) - (Number(a.use_count) || 0) || String(b.last_used_at || '').localeCompare(String(a.last_used_at || '')))
-        .slice(0, 40);
+      // One chip per food: its raw and cooked versions share it (the amount sheet has the raw/cooked switch),
+      // and the chip opens whichever he usually means.
+      const byName = new Map();
+      for (const f of store.all('foods')) {
+        if (f.archived) continue;
+        const key = `${String(f.name).toLowerCase()}|${String(f.brand || '').toLowerCase()}`;
+        const uses = Number(f.use_count) || 0;
+        const last = String(f.last_used_at || '');
+        const cur = byName.get(key);
+        if (!cur) { byName.set(key, { pick: f, uses, last }); continue; }
+        cur.uses += uses;
+        if (last > cur.last) cur.last = last;
+        if (f.is_default_state && !cur.pick.is_default_state) cur.pick = f;
+      }
+      const foods = [...byName.values()]
+        .sort((a, b) => b.uses - a.uses || b.last.localeCompare(a.last) || String(a.pick.name).localeCompare(String(b.pick.name)))
+        .slice(0, 40).map((x) => x.pick);
       body.innerHTML = `${target === today() ? '' : `<p class="fd-sub">Adding to ${esc(fmtDay(target, 'short'))}</p>`}
         <div class="fd-ask">
-          <textarea id="fdText" rows="1" enterkeyhint="send" autocomplete="off" placeholder="Say, type or snap what you ate"></textarea>
+          <textarea id="fdText" rows="1" enterkeyhint="send" autocomplete="off" placeholder="What did you eat?"></textarea>
           <button class="fd-rnd" id="fdCam" type="button" aria-label="Photo">${CAMERA}</button>
           <button class="fd-rnd hot" id="fdMic" type="button" aria-label="Dictate">${MIC}</button>
         </div>
