@@ -351,8 +351,16 @@ export function open({ day } = {}) {
           note('That was too short. Tap the mic and say the whole meal.');
           return;
         }
+        let words = '';
         await handle(async () => {
-          const words = await api.transcribe(blob);
+          try {
+            words = await api.transcribe(blob);
+          } catch (e) {
+            if (e && e.kind === 'offline') throw e;
+            words = '';
+            fallbackDictation('Voice did not go through this time. Tap the mic again, or use the mic on your keyboard.');
+            return;
+          }
           if (closed) return;
           if (!words) { note('I did not catch any words. Tap the mic and try again, or type it.'); return; }
           input.value = words;
