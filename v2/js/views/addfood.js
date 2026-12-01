@@ -1,11 +1,372 @@
-// Stub: the food helper replaces this file whole.
-import { sheet, esc } from '../ui.js';
+// The + sheet: type, speak or snap what he ate, or tap a saved food. Every route ends in the
+// Check before saving sheet; saving writes one food_log row per item (sharing a meal_id) with the
+// numbers snapshotted through macrosFor, and keeps My foods up to date.
+import { store } from '../store.js';
+import * as api from '../api.js';
+import { today, fmtDay, parseDay } from '../lib/dates.js';
+import { activeFast, endFast } from '../lib/fast.js';
+import { dayTotals, defaultAmount, sumMacros, unitsFor, withAlias, isSameFood, normPhrase, fmtQty } from '../lib/nutrition.js';
+import { draftFromItem, draftFromSavedFood, calc, logSource, tagOf } from '../lib/food-draft.js';
+import { esc, fmt, sheet, toast, busy, confirmSheet } from '../ui.js';
+import { openItemEditor, perText } from './food-edit.js';
+
+const CAMERA = '<svg viewBox="0 0 24 24"><path d="M4 8h3l1.6-2.4h6.8L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.4"/></svg>';
+const MIC = '<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>';
+const DICTATE_HINT = 'Tap the mic on your keyboard to dictate';
+
+/** Local noon-ish instant on `day` carrying the current time of day, so a past-day meal sorts sensibly. */
+function loggedAtFor(day, now = new Date()) {
+  const d = parseDay(day);
+  d.setHours(now.getHours(), now.getMinutes(), now.getSeconds(), 0);
+  return d.toISOString();
+}
+
+// ---------- saving ----------
+
+/**
+ * The My foods row for a draft: the saved one, or a new one made from the draft's Food (so next time it is a tap).
+ * `used` bumps use_count / last_qty / last_unit / last_used_at; a swapped phrase is remembered as an alias.
+ */
+export function ensureFood(d, { used = false, iso = new Date().toISOString() } = {}) {
+  const foods = store.all('foods');
+  let row = d.foodId ? foods.find((f) => f.id === d.foodId) : null;
+  if (!row && d.food) row = foods.find((f) => isSameFood(f, d.food)) || null;
+  const base = row || {
+    id: crypto.randomUUID(), name: d.name, brand: d.food.brand ?? null, state: d.food.state || d.state || 'na',
+    source: d.food.source || 'manual', fdc_id: d.food.fdc_id ?? null, basis: d.food.basis,
+    kcal: d.food.kcal, protein: d.food.protein, carbs: d.food.carbs, fat: d.food.fat,
+    serving_g: d.food.serving_g ?? null, serving_label: d.food.serving_label ?? null, aliases: [],
+    is_default_state: !foods.some((f) => !f.archived && normPhrase(f.name) === normPhrase(d.name)),
+    use_count: 0, archived: false,
+  };
+  const aliases = withAlias(base.aliases, d.aliasPhrase, base.name);
+  if (row && !used && aliases.length === (row.aliases || []).length) return row;
+  return store.put('foods', {
+    ...base, aliases,
+    ...(used ? { use_count: (Number(base.use_count) || 0) + 1, last_qty: d.qty, last_unit: d.unit, last_used_at: iso } : {}),
+  });
+}
+
+/** Writes the meal. Returns { mealId, totals }. Throws only if an item has no usable numbers. */
+function saveMeal({ day, drafts, inputKind, heard }) {
+  const iso = new Date().toISOString();
+  const loggedAt = day === today() ? iso : loggedAtFor(day);
+  const mealId = crypto.randomUUID();
+  const macros = drafts.map((d) => {
+    const m = calc(d);
+    if (!m) throw new Error(`No numbers for ${d.name}`);
+    return m;
+  });
+  const foodIds = drafts.map((d) => ensureFood(d, { used: true, iso }).id);
+  drafts.forEach((d, i) => {
+    const m = macros[i];
+    store.put('food_log', {
+      id: d.id, day, logged_at: new Date(new Date(loggedAt).getTime() + i).toISOString(), meal_id: mealId, food_id: foodIds[i], name: d.name, state: d.state,
+      qty: d.qty, unit: d.unit, grams: m.grams, kcal: m.kcal, protein: m.protein, carbs: m.carbs, fat: m.fat,
+      source: logSource(d), input_kind: inputKind, heard: heard || null,
+    });
+  });
+  return { mealId, totals: sumMacros(macros) };
+}
+
+async function afterSave(day, totals) {
+  if (day === today() && activeFast()) {
+    if (await confirmSheet('End your fast?', 'End fast')) endFast();
+  }
+  toast(`Meal saved · ${fmt.cal(totals.kcal)} cal`);
+}
+
+// ---------- Check before saving ----------
+
+function openConfirm({ day, heard, drafts, inputKind, onSaved }) {
+  let list = drafts.slice();
+  let saving = false;
+  sheet({
+    title: 'Check before saving',
+    render(body, close) {
+      const draw = () => {
+        const s = store.one('settings');
+        const resolved = list.map((d) => calc(d));
+        const t = sumMacros(resolved);
+        const eaten = dayTotals(store.all('food_log'), day);
+        const after = { kcal: eaten.kcal + t.kcal, protein: eaten.protein + t.protein };
+        const when = day === today() ? '' : ` (${fmtDay(day, 'md')})`;
+        const lines = list.map((d, i) => {
+          const m = resolved[i];
+          const tag = tagOf(d);
+          const grams = d.unit === 'serving' && m && m.grams != null ? ` · ${fmtQty(m.grams)} g` : '';
+          const amount = d.unit === 'serving'
+            ? `${fmtQty(d.qty)} serving${Number(d.qty) === 1 ? '' : 's'}${d.food && d.food.serving_label ? ` (${esc(d.food.serving_label)})` : ''}`
+            : `${d.approx ? '≈ ' : ''}${fmtQty(d.qty)} g`;
+          const state = d.food && (d.state === 'raw' || d.state === 'cooked') ? ` · ${d.state}${d.assumed ? ' (assumed)' : ''}` : '';
+          return `<div class="fd-item row" data-i="${i}">
+            <div><div class="fd-iname">${esc(d.name)}${tag ? `<span class="fd-tag fd-tag-${esc(tag.toLowerCase().replace(' ', '-'))}">${esc(tag)}</span>` : '<span class="fd-tag fd-tag-none">NO MATCH</span>'}</div>
+              <div class="fd-iwhat">${m ? `${amount}${grams}${state}` : esc(amount)} · <button type="button" class="fd-edit" data-change="${i}">${m ? 'change' : 'find it'}</button></div></div>
+            <div class="fd-k">${m ? `${fmt.cal(m.kcal)} cal<small>${fmt.g(m.protein)} P · ${fmt.g(m.carbs)} C · ${fmt.g(m.fat)} F</small>` : '<small>—</small>'}</div></div>`;
+        }).join('');
+        body.innerHTML = `${day === today() ? '' : `<p class="fd-sub">Adding to ${esc(fmtDay(day, 'short'))}</p>`}
+          ${heard ? `<p class="fd-heard">Heard: <b>“${esc(heard)}”</b></p>` : ''}
+          <div class="fd-items">${lines}</div>
+          <div class="fd-total row"><b>${fmt.cal(t.kcal)} cal</b><span>${fmt.g(t.protein)} P · ${fmt.g(t.carbs)} C · ${fmt.g(t.fat)} F</span></div>
+          <p class="fd-after">After saving${esc(when)}: ${fmt.cal(after.kcal)} of ${fmt.cal(s.calories)} cal · ${fmt.g(after.protein)} of ${fmt.g(s.protein)} g protein</p>
+          <div class="btns fd-sticky"><button class="btn ghost" id="fdCancel" style="flex:0 0 110px">Cancel</button><button class="btn" id="fdSave">Save meal</button></div>`;
+      };
+      draw();
+      body.addEventListener('click', async (e) => {
+        const ch = e.target.closest('[data-change]');
+        if (ch) {
+          const i = Number(ch.dataset.change);
+          openItemEditor({
+            title: 'Change', draft: list[i], canRemove: true,
+            onSave: (nd) => { list[i] = nd; draw(); },
+            onRemove: () => {
+              list.splice(i, 1);
+              if (!list.length) { close(); return; }
+              draw();
+            },
+          });
+          return;
+        }
+        if (e.target.closest('#fdCancel')) return close();
+        const save = e.target.closest('#fdSave');
+        if (!save || saving) return;
+        if (list.some((d) => !calc(d))) { toast('Find or remove the item with no match first'); return; }
+        saving = true;
+        await busy(save, Promise.resolve().then(async () => {
+          try {
+            const { totals } = saveMeal({ day, drafts: list, inputKind, heard });
+            close();
+            if (onSaved) onSaved();
+            await afterSave(day, totals);
+          } catch (err) {
+            saving = false;
+            toast(err.message);
+          }
+        }));
+      });
+    },
+  });
+}
+
+// ---------- label photo ----------
+
+function openLabelSheet({ food, perContainer, day, onDone }) {
+  sheet({
+    title: 'Nutrition label',
+    render(body, close) {
+      const units = unitsFor(food);
+      const defUnit = units.includes('serving') ? 'serving' : 'g';
+      body.innerHTML = `<div class="field-row"><label for="lbName">Name</label><input id="lbName" class="field" autocomplete="off" value="${esc(food.name || '')}"></div>
+        <div class="fd-lbnums"><div class="lbl">Printed on the label</div><b>${esc(perText(food))}</b>
+          ${food.serving_label ? `<div class="sub">Serving: ${esc(food.serving_label)}</div>` : ''}
+          ${perContainer ? `<div class="sub">${esc(fmtQty(perContainer))} servings per container</div>` : ''}</div>
+        <div class="field-row"><label for="lbQty">Log an amount now (optional)</label>
+          <div class="fd-amt"><input id="lbQty" class="field" inputmode="decimal" placeholder="e.g. 1" autocomplete="off">
+          ${units.length > 1 ? `<div class="seg fd-unit" id="lbUnit"><button type="button" data-u="serving" class="on">servings</button><button type="button" data-u="g">g</button></div>` : `<span class="fd-unit-one">${defUnit === 'g' ? 'g' : 'servings'}</span>`}</div></div>
+        <p class="hint" id="lbHint"></p>
+        <div class="btns"><button class="btn ghost" id="lbCancel" style="flex:0 0 110px">Cancel</button><button class="btn" id="lbSave">Save to My foods</button></div>`;
+      const $ = (id) => body.querySelector('#' + id);
+      let unit = defUnit;
+      const qtyVal = () => {
+        const raw = $('lbQty').value.trim().replace(',', '.');
+        const v = Number(raw);
+        return raw === '' ? 0 : (Number.isFinite(v) && v > 0 ? v : NaN);
+      };
+      const label = () => { $('lbSave').textContent = qtyVal() > 0 ? 'Save and log' : 'Save to My foods'; };
+      $('lbQty').addEventListener('input', label);
+      if ($('lbUnit')) {
+        $('lbUnit').addEventListener('click', (e) => {
+          const b = e.target.closest('button[data-u]');
+          if (!b) return;
+          unit = b.dataset.u;
+          $('lbUnit').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+        });
+      }
+      $('lbCancel').onclick = () => close();
+      const save = $('lbSave');
+      save.onclick = () => busy(save, Promise.resolve().then(() => {
+        const name = $('lbName').value.trim();
+        const qty = qtyVal();
+        if (!name) { $('lbHint').textContent = 'Give it a name.'; return; }
+        if (Number.isNaN(qty)) { $('lbHint').textContent = 'Enter an amount like 1 or 1.5, or leave it empty.'; return; }
+        const candidate = { ...food, name, source: 'label', fdc_id: null };
+        let row = store.all('foods').find((f) => isSameFood(f, candidate));
+        if (!row) {
+          row = store.put('foods', {
+            id: crypto.randomUUID(), name, brand: food.brand ?? null, state: food.state || 'na', source: 'label', fdc_id: null,
+            basis: food.basis, kcal: food.kcal, protein: food.protein, carbs: food.carbs, fat: food.fat,
+            serving_g: food.serving_g ?? null, serving_label: food.serving_label ?? null, aliases: [], is_default_state: true,
+            use_count: 0, archived: false,
+          });
+        }
+        close();
+        if (qty > 0) {
+          const d = draftFromSavedFood(row, { qty, unit });
+          d.src = 'label';
+          openConfirm({ day, heard: null, drafts: [d], inputKind: 'label_photo', onSaved: onDone });
+        } else {
+          toast('Saved to My foods');
+          onDone();
+        }
+      }));
+    },
+  });
+}
+
+// ---------- the + sheet ----------
 
 export function open({ day } = {}) {
+  const target = day || today();
+  let closed = false;
   sheet({
     title: 'Add food',
-    render(body) {
-      body.innerHTML = `<p class="coming">Coming next</p><p class="hint">${esc(day || '')}</p>`;
+    onClose: () => { closed = true; },
+    render(body, close) {
+      const foods = store.all('foods').filter((f) => !f.archived)
+        .sort((a, b) => (Number(b.use_count) || 0) - (Number(a.use_count) || 0) || String(b.last_used_at || '').localeCompare(String(a.last_used_at || '')))
+        .slice(0, 40);
+      body.innerHTML = `${target === today() ? '' : `<p class="fd-sub">Adding to ${esc(fmtDay(target, 'short'))}</p>`}
+        <div class="fd-ask">
+          <textarea id="fdText" rows="1" enterkeyhint="send" autocomplete="off" placeholder="Say, type or snap what you ate"></textarea>
+          <button class="fd-rnd" id="fdCam" type="button" aria-label="Photo">${CAMERA}</button>
+          <button class="fd-rnd hot" id="fdMic" type="button" aria-label="Dictate">${MIC}</button>
+        </div>
+        <input type="file" id="fdFile" accept="image/*" hidden>
+        <p class="fd-note" id="fdNote" hidden></p>
+        <button class="btn wide" id="fdGo" hidden>Check this meal</button>
+        <div class="fd-work" id="fdWork" hidden><i></i><span></span></div>
+        <div class="lbl fd-sec">My foods</div>
+        ${foods.length
+          ? `<div class="fd-chips">${foods.map((f) => `<button type="button" class="fd-chip" data-food="${esc(f.id)}">${esc(f.name)}</button>`).join('')}</div>`
+          : '<p class="hint">Foods you log are saved here, so next time it is one tap.</p>'}`;
+      const $ = (id) => body.querySelector('#' + id);
+      const input = $('fdText');
+      let working = false;
+      let voiceText = null;
+      let rec = null;
+
+      const note = (text, isError) => {
+        $('fdNote').hidden = !text;
+        $('fdNote').textContent = text || '';
+        $('fdNote').classList.toggle('err', !!isError);
+      };
+      const updateGo = () => { $('fdGo').hidden = working || !input.value.trim(); };
+      const setWorking = (text) => {
+        working = !!text;
+        $('fdWork').hidden = !text;
+        $('fdWork').querySelector('span').textContent = text || '';
+        for (const id of ['fdCam', 'fdMic', 'fdGo']) $(id).disabled = working;
+        input.readOnly = working;
+        body.querySelectorAll('.fd-chip').forEach((c) => { c.disabled = working; });
+        updateGo();
+      };
+
+      const afterSaved = () => close();
+      const handle = async (work, text) => {
+        if (working) return;
+        note('');
+        setWorking(text);
+        try {
+          await work();
+        } catch (e) {
+          if (!closed) note(e.message || 'Something went wrong. Try again.', true);
+        } finally {
+          if (!closed) setWorking(null);
+        }
+      };
+
+      const submit = () => {
+        const text = input.value.trim();
+        if (!text) return;
+        const kind = voiceText != null && voiceText === text ? 'voice' : 'text';
+        handle(async () => {
+          const r = await api.parseMeal(text, store.all('foods'));
+          if (closed) return;
+          const all = store.all('foods');
+          const drafts = (r.items || []).map((it) => draftFromItem(it, all));
+          if (!drafts.length) { note('I could not find any food in that. Try again with amounts, like "300 g chicken breast".', true); return; }
+          openConfirm({ day: target, heard: r.heard || text, drafts, inputKind: kind, onSaved: afterSaved });
+        }, 'Reading your meal…');
+      };
+
+      const onPhoto = (file) => {
+        if (!file) return;
+        const caption = input.value.trim();
+        handle(async () => {
+          const r = await api.analysePhoto(file, caption, store.all('foods'));
+          if (closed) return;
+          if (r.kind === 'label' && r.label && r.label.food) {
+            openLabelSheet({ food: r.label.food, perContainer: r.label.servings_per_container, day: target, onDone: afterSaved });
+            return;
+          }
+          if ((r.kind === 'scale' || r.kind === 'plate') && Array.isArray(r.items) && r.items.length) {
+            const plate = r.kind === 'plate';
+            const all = store.all('foods');
+            const drafts = r.items.map((it) => draftFromItem(plate ? { ...it, plate: true } : it, all));
+            openConfirm({ day: target, heard: r.heard || null, drafts, inputKind: plate ? 'plate_photo' : 'scale_photo', onSaved: afterSaved });
+            return;
+          }
+          note('I could not tell what that photo shows. Try a closer shot, or type what you ate.', true);
+        }, 'Looking at your photo…');
+      };
+
+      // voice: the browser's own recognition when it works; otherwise the keyboard's dictation key
+      const fallbackDictation = (msg) => {
+        input.focus();
+        note(msg || DICTATE_HINT);
+      };
+      const startVoice = () => {
+        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SR) return fallbackDictation();
+        if (rec) { rec.stop(); return; }
+        let failed = false;
+        try {
+          rec = new SR();
+          rec.lang = 'en-US';
+          rec.interimResults = true;
+          rec.continuous = false;
+          rec.onresult = (e) => {
+            let t = '';
+            for (const r of e.results) t += r[0].transcript;
+            input.value = t;
+            updateGo();
+          };
+          rec.onerror = (e) => {
+            failed = true;
+            if (e.error === 'no-speech') note('I did not hear anything. Tap the mic and try again.');
+            else if (e.error !== 'aborted') fallbackDictation();
+          };
+          rec.onend = () => {
+            rec = null;
+            $('fdMic').classList.remove('listening');
+            if (!failed && input.value.trim() && !closed) { voiceText = input.value.trim(); submit(); }
+          };
+          note('Listening… tap the mic again when you are done');
+          $('fdMic').classList.add('listening');
+          rec.start();
+        } catch {
+          rec = null;
+          $('fdMic').classList.remove('listening');
+          fallbackDictation();
+        }
+      };
+
+      input.addEventListener('input', () => { input.style.height = 'auto'; input.style.height = `${Math.min(input.scrollHeight, 96)}px`; updateGo(); voiceText = voiceText === input.value.trim() ? voiceText : null; });
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } });
+      $('fdGo').onclick = submit;
+      $('fdMic').onclick = startVoice;
+      $('fdCam').onclick = () => $('fdFile').click();
+      $('fdFile').addEventListener('change', () => { const f = $('fdFile').files[0]; $('fdFile').value = ''; onPhoto(f); });
+      body.addEventListener('click', (e) => {
+        const chip = e.target.closest('.fd-chip');
+        if (!chip || working) return;
+        const row = store.all('foods').find((f) => f.id === chip.dataset.food);
+        if (!row) return;
+        openItemEditor({
+          title: 'How much?', draft: draftFromSavedFood(row, defaultAmount(row)), saveLabel: 'Continue', canSwap: false,
+          onSave: (d) => openConfirm({ day: target, heard: null, drafts: [d], inputKind: 'tap', onSaved: afterSaved }),
+        });
+      });
     },
   });
 }
