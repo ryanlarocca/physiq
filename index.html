@@ -12,8 +12,13 @@
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="icon-192.png">
   <link rel="icon" type="image/png" href="icon-192.png">
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <!-- Libraries are self-hosted (same origin → the service worker caches them), so a
+       dropped CDN request on PWA resume can't leave the app without Supabase
+       ("Cannot access 'db' before initialization", 2026-12-01). CDN = fallback only. -->
+  <script src="vendor/chart-4.4.0.umd.min.js"></script>
+  <script>window.Chart || document.write('<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"><\/script>')</script>
+  <script src="vendor/supabase-2.120.0.js"></script>
+  <script>window.supabase || document.write('<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js"><\/script>')</script>
   <style>
     :root {
       --bg: #0f0f13;

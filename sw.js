@@ -1,6 +1,6 @@
 // Physiq — Service Worker with cache versioning (Safari PWA fix)
 // Version string for cache busting
-const CACHE_VERSION = 'v11';
+const CACHE_VERSION = 'v12';
 const CACHE_NAME = `physiq-${CACHE_VERSION}`;
 
 // Relative paths so precache works under BOTH /physiq/ (GitHub Pages) and the
@@ -11,7 +11,9 @@ const STATIC_ASSETS = [
   './sw.js',
   './manifest.json',
   './icon-192.png',
-  './icon-512.png'
+  './icon-512.png',
+  './vendor/supabase-2.120.0.js',
+  './vendor/chart-4.4.0.umd.min.js'
 ];
 
 self.addEventListener('install', event => {
