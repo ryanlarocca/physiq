@@ -1,9 +1,9 @@
 // Physiq 2.0 service worker. Bump VERSION on every deploy: Settings shows it and a new value is what
 // makes phones pick up the new files.
-const VERSION = '2.0.0-shell.1';
+const VERSION = '2.0.0-b1';
 const CACHE = `physiq-v2-${VERSION}`;
 const PRECACHE = [
-  './', './index.html', './manifest.json', './css/app.css',
+  './', './index.html', './manifest.json', './css/app.css', './css/food.css', './css/gym.css', './css/progress.css',
   './vendor/supabase.js', './icons/icon-192.png', './icons/icon-512.png',
   './js/main.js', './js/config.js', './js/auth.js', './js/store.js', './js/ui.js', './js/api.js',
   './js/lib/dates.js', './js/lib/week.js', './js/lib/fast.js', './js/lib/nutrition.js',
