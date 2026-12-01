@@ -79,7 +79,23 @@ function wire() {
 }
 
 async function boot() {
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) {
+    // A new version takes over in the background (skipWaiting); reload once so the page runs the new files
+    // instead of the old ones it started with. Skipped on the very first install (no previous controller).
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloading) return;
+      reloading = true;
+      location.reload();
+    });
+    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
+      .then((reg) => {
+        // iPhone home-screen apps rarely check for updates on their own: check on every return to the app.
+        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+      })
+      .catch(() => {});
+  }
   auth.init();
   auth.onAuth(({ event, user }) => {
     if (event === 'signed-in') { auth.hideSignIn($('signin')); startApp(user); }

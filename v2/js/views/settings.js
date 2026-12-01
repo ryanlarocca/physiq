@@ -21,14 +21,17 @@ function askVersion() {
 async function checkForUpdate() {
   const reg = navigator.serviceWorker && (await navigator.serviceWorker.getRegistration());
   if (!reg) { toast('Updates are not available here'); return; }
+  toast('Checking for an update…');
   await reg.update().catch(() => {});
   const w = reg.installing || reg.waiting;
-  if (!w) { toast('You have the latest version'); return; }
-  await new Promise((resolve) => {
-    if (w.state === 'activated') return resolve();
-    w.addEventListener('statechange', () => { if (w.state === 'activated' || w.state === 'redundant') resolve(); });
-    setTimeout(resolve, 15000);
-  });
+  if (w) {
+    await new Promise((resolve) => {
+      if (w.state === 'activated') return resolve();
+      w.addEventListener('statechange', () => { if (w.state === 'activated' || w.state === 'redundant') resolve(); });
+      setTimeout(resolve, 15000);
+    });
+  }
+  // Always reload: a version that already installed in the background is only used after a reload.
   location.reload();
 }
 
