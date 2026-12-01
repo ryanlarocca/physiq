@@ -1,0 +1,115 @@
+// Shared UI helpers: sheets, toast, escaping, number/time formatters, busy buttons.
+// Safe to import in Node (nothing touches the DOM until a function is called).
+
+const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ESC[c]);
+
+const nf0 = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+const nf1 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+export const fmt = {
+  cal: (n) => nf0.format(Math.round(Number(n) || 0)),
+  g: (n) => nf0.format(Math.round(Number(n) || 0)),
+  lb: (n) => nf1.format(Number(n) || 0),
+  time: (date) => new Date(date).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
+};
+
+/** Disables a button while a promise runs (no double saves). Resolves with the promise's value. */
+export async function busy(button, promise) {
+  if (button) { button.disabled = true; button.classList.add('busy'); }
+  try {
+    return await promise;
+  } finally {
+    if (button) { button.disabled = false; button.classList.remove('busy'); }
+  }
+}
+
+// ---------- sheets ----------
+let openSheets = 0;
+let vvBound = false;
+
+function bindViewport() {
+  if (vvBound || !window.visualViewport) return;
+  vvBound = true;
+  const vv = window.visualViewport;
+  const set = () => {
+    const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+    document.documentElement.style.setProperty('--kb', `${kb}px`);
+    document.documentElement.style.setProperty('--vvh', `${vv.height}px`);
+  };
+  vv.addEventListener('resize', set);
+  vv.addEventListener('scroll', set);
+  set();
+}
+
+/** Bottom sheet. render(bodyEl, close) fills it. Returns { close, body, el }. */
+export function sheet({ title, render, onClose } = {}) {
+  bindViewport();
+  const layer = document.createElement('div');
+  layer.className = 'sheet-layer';
+  layer.innerHTML = `<div class="dim"></div>
+    <div class="sheet" role="dialog" aria-modal="true">
+      <div class="grab"></div>
+      ${title ? `<h2 class="sheet-title">${esc(title)}</h2>` : ''}
+      <div class="sheet-body"></div>
+    </div>`;
+  document.body.appendChild(layer);
+  document.body.classList.add('noscroll');
+  openSheets += 1;
+  layer.style.zIndex = String(100 + openSheets);
+  const body = layer.querySelector('.sheet-body');
+  let closed = false;
+  const close = (result) => {
+    if (closed) return;
+    closed = true;
+    document.removeEventListener('keydown', onKey);
+    layer.classList.remove('in');
+    openSheets -= 1;
+    if (openSheets <= 0) { openSheets = 0; document.body.classList.remove('noscroll'); }
+    setTimeout(() => layer.remove(), 220);
+    if (onClose) onClose(result);
+  };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', onKey);
+  layer.querySelector('.dim').addEventListener('click', () => close());
+  layer.querySelector('.grab').addEventListener('click', () => close());
+  render(body, close);
+  requestAnimationFrame(() => layer.classList.add('in'));
+  return { close, body, el: layer };
+}
+
+/** Resolves true on the OK button, false on Cancel or dismiss. */
+export function confirmSheet(text, okLabel = 'OK') {
+  return new Promise((resolve) => {
+    let answer = false;
+    sheet({
+      onClose: () => resolve(answer),
+      render(body, close) {
+        body.innerHTML = `<p class="confirm-text">${esc(text)}</p>
+          <div class="btns"><button class="btn ghost" data-no>Cancel</button><button class="btn" data-ok>${esc(okLabel)}</button></div>`;
+        body.querySelector('[data-no]').onclick = () => close();
+        body.querySelector('[data-ok]').onclick = () => { answer = true; close(); };
+      },
+    });
+  });
+}
+
+// ---------- toast ----------
+let toastTimer = null;
+export function toast(text, { undo } = {}) {
+  let root = document.getElementById('toasts');
+  if (!root) {
+    root = document.createElement('div');
+    root.id = 'toasts';
+    document.body.appendChild(root);
+  }
+  clearTimeout(toastTimer);
+  root.innerHTML = '';
+  const t = document.createElement('div');
+  t.className = 'toast';
+  t.innerHTML = `<span>${esc(text)}</span>${undo ? '<button class="toast-undo" type="button">Undo</button>' : ''}`;
+  root.appendChild(t);
+  const dismiss = () => { clearTimeout(toastTimer); t.remove(); };
+  if (undo) t.querySelector('.toast-undo').onclick = () => { dismiss(); undo(); };
+  toastTimer = setTimeout(dismiss, undo ? 5000 : 2600);
+  return dismiss;
+}

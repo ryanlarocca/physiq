@@ -1,0 +1,2 @@
+export const SUPABASE_URL = 'https://msmlqdrfsieixudgsced.supabase.co';
+export const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1zbWxxZHJmc2llaXh1ZGdzY2VkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzM4NzUxMTQsImV4cCI6MjA4OTQ1MTExNH0.YFn7AUZlfNerg3o9QtTsk8nE_QOSiz4xFe6vxs9aBA0';

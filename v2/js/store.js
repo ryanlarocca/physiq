@@ -1,0 +1,450 @@
+// Phone-first data layer. The only code that talks to Supabase data.
+// Writes land in the local copy first and go out through an ordered outbox; reads come from the local
+// copy and are reconciled with the server in the background (bounded, at most once per 5 minutes).
+// createStore() takes every outside thing as a dependency so Node tests can drive it with fakes.
+import { toDay, addDays } from './lib/dates.js';
+import { getToken, refresh } from './auth.js';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
+
+const RECONCILE_EVERY_MS = 5 * 60 * 1000;
+const RETRY_EVERY_MS = 30 * 1000;
+const WINDOW_DAYS = 400;
+const PAGE = 1000;
+const MAX_PAGES = 30;
+
+// key = the field that identifies a row on the phone; conflict = PostgREST on_conflict columns;
+// win = the date column bounding reconcile (null = fetch everything); order = stable paging order.
+const TABLES = {
+  weights: { remote: 'weight_entries', key: 'date', conflict: 'user_id,date', win: 'date', order: 'date', select: 'date,weight' },
+  settings: { remote: 'user_goals', key: 'user_id', conflict: 'user_id', updated: true, order: 'user_id' },
+  target_history: { remote: 'target_history', key: 'effective_day', conflict: 'user_id,effective_day', id: true, order: 'effective_day' },
+  foods: { remote: 'foods', key: 'id', conflict: 'id', id: true, updated: true, order: 'id' },
+  food_log: { remote: 'food_log', key: 'id', conflict: 'id', id: true, updated: true, win: 'day', order: 'day' },
+  gym_exercises: { remote: 'gym_exercises', key: 'id', conflict: 'id', id: true, order: 'id' },
+  gym_sets: { remote: 'gym_sets', key: 'id', conflict: 'id', id: true, win: 'date', order: 'date' },
+  gym_cardio: { remote: 'gym_cardio', key: 'id', conflict: 'id', id: true, win: 'date', order: 'date' },
+  gym_days: { remote: 'gym_days', key: 'day', conflict: 'user_id,day', win: 'day', order: 'day' },
+  fasts: { remote: 'fasts', key: 'id', conflict: 'id', id: true, order: 'started_at' },
+};
+
+export const SETTINGS_DEFAULTS = {
+  calories: 2500, protein: 180, carbs: 250, fat: 70,
+  weight_target_low: null, weight_target_high: null, gym_goal: 3, smoke_free_start: null,
+};
+
+const PREFIX = 'physiq:v2:';
+
+export function createStore(deps) {
+  const {
+    fetch: doFetch, storage, getToken, refreshToken,
+    url = SUPABASE_URL, anonKey = SUPABASE_ANON_KEY,
+    now = () => Date.now(), uuid = () => crypto.randomUUID(),
+    isOnline = () => true,
+  } = deps;
+
+  let userId = null;
+  let data = {};
+  let outbox = [];
+  let dead = 0;
+  let lastReconcile = 0;
+  let lastError = null;
+  let netDown = false;
+  let flushing = null;
+  let reconciling = null;
+  let retryTimer = null;
+  const version = {};
+  const listeners = { change: new Set(), sync: new Set() };
+  const dirty = new Set();
+  let persistChain = Promise.resolve();
+  let persistQueued = false;
+  let lastSyncKey = '';
+
+  const emptyData = () => Object.fromEntries(Object.keys(TABLES).map((t) => [t, []]));
+
+  // ---------- events ----------
+  function on(name, fn) {
+    listeners[name].add(fn);
+    return () => listeners[name].delete(fn);
+  }
+  function emitChange(tables) {
+    for (const fn of [...listeners.change]) fn(new Set(tables));
+  }
+  function syncState() {
+    return { pending: outbox.length, lastError, online: isOnline() && !netDown };
+  }
+  function emitSync() {
+    const s = syncState();
+    const k = JSON.stringify(s);
+    if (k === lastSyncKey) return;
+    lastSyncKey = k;
+    for (const fn of [...listeners.sync]) fn(s);
+  }
+
+  // ---------- phone copy ----------
+  function write(key, value) {
+    persistChain = persistChain.then(() => storage.set(PREFIX + key, JSON.stringify(value))).catch(() => {});
+    return persistChain;
+  }
+  function persistOutbox() {
+    return write('outbox', outbox);
+  }
+  function persistMeta() {
+    return write('meta', { userId, lastReconcile });
+  }
+  function persistCache(tables) {
+    for (const t of tables) dirty.add(t);
+    if (persistQueued) return;
+    persistQueued = true;
+    Promise.resolve().then(() => {
+      persistQueued = false;
+      for (const t of [...dirty]) write(`cache:${t}`, data[t]);
+      dirty.clear();
+    });
+  }
+  const read = async (key) => {
+    try {
+      const raw = await storage.get(PREFIX + key);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  };
+
+  // ---------- local rows ----------
+  const keyOf = (table, row) => row[TABLES[table].key];
+  function applyPut(table, row) {
+    const k = TABLES[table].key;
+    const list = data[table];
+    const i = list.findIndex((r) => r[k] === row[k]);
+    if (i >= 0) list[i] = row; else list.push(row);
+  }
+  function applyRemove(table, key) {
+    const k = TABLES[table].key;
+    data[table] = data[table].filter((r) => r[k] !== key);
+  }
+  function bump(table) {
+    version[table] = (version[table] || 0) + 1;
+  }
+
+  function enqueue(op) {
+    // A queued (not in flight) earlier op on the same row is superseded by this one.
+    outbox = outbox.filter((o, i) => !(o.table === op.table && o.key === op.key && !(i === 0 && flushing)));
+    outbox.push(op);
+    persistOutbox();
+  }
+
+  function put(table, row) {
+    const cfg = TABLES[table];
+    if (!cfg) throw new Error(`Unknown table: ${table}`);
+    let r = { ...row };
+    if (table === 'settings') {
+      r = { ...SETTINGS_DEFAULTS, ...(data.settings[0] || {}), ...r };
+    }
+    if (cfg.id && !r.id) r.id = uuid();
+    if (!r.user_id) r.user_id = userId;
+    if (cfg.updated) r.updated_at = new Date(now()).toISOString();
+    const before = table === 'settings' ? { ...SETTINGS_DEFAULTS, ...(data.settings[0] || {}) } : null;
+    applyPut(table, r);
+    bump(table);
+    enqueue({ opId: uuid(), table, kind: 'put', key: keyOf(table, r), row: r });
+    const changed = [table];
+    if (table === 'settings') {
+      const macros = ['calories', 'protein', 'carbs', 'fat'];
+      if (macros.some((m) => Number(before[m]) !== Number(r[m]))) {
+        const day = toDay(new Date(now()));
+        const existing = data.target_history.find((h) => h.effective_day === day);
+        const h = { effective_day: day, calories: r.calories, protein: r.protein, carbs: r.carbs, fat: r.fat };
+        if (existing) h.id = existing.id;
+        put('target_history', h);
+        changed.push('target_history');
+      }
+    }
+    persistCache(changed);
+    emitChange(changed);
+    emitSync();
+    kickFlush();
+    return r;
+  }
+
+  function remove(table, key) {
+    if (!TABLES[table]) throw new Error(`Unknown table: ${table}`);
+    applyRemove(table, key);
+    bump(table);
+    enqueue({ opId: uuid(), table, kind: 'del', key });
+    persistCache([table]);
+    emitChange([table]);
+    emitSync();
+    kickFlush();
+  }
+
+  // ---------- network ----------
+  async function request(path, init = {}) {
+    const send = async (token) => doFetch(`${url}/rest/v1/${path}`, {
+      ...init,
+      headers: { apikey: anonKey, Authorization: `Bearer ${token || anonKey}`, 'Content-Type': 'application/json', ...(init.headers || {}) },
+    });
+    let res = await send(await getToken());
+    if (res.status === 401) {
+      const fresh = await refreshToken();
+      if (fresh) res = await send(fresh);
+    }
+    return res;
+  }
+
+  function opRequest(op) {
+    const cfg = TABLES[op.table];
+    if (op.kind === 'put') {
+      return request(`${cfg.remote}?on_conflict=${cfg.conflict}`, {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify(op.row),
+      });
+    }
+    return request(`${cfg.remote}?${cfg.key}=eq.${encodeURIComponent(op.key)}&user_id=eq.${userId}`, {
+      method: 'DELETE',
+      headers: { Prefer: 'return=minimal' },
+    });
+  }
+
+  async function runFlush() {
+    while (outbox.length) {
+      const op = outbox[0];
+      let res;
+      try {
+        res = await opRequest(op);
+      } catch (e) {
+        netDown = true;
+        lastError = 'Offline';
+        emitSync();
+        return false;
+      }
+      netDown = false;
+      if (res.ok) {
+        outbox = outbox.filter((o) => o.opId !== op.opId);
+        persistOutbox();
+        lastError = null;
+        emitSync();
+        continue;
+      }
+      if (res.status === 401) {
+        lastError = 'Signed out';
+        emitSync();
+        return false;
+      }
+      if (res.status >= 500 || res.status === 408 || res.status === 429) {
+        lastError = `Server busy (${res.status})`;
+        emitSync();
+        return false;
+      }
+      // The server refuses this change for good (bad data). Drop it so it cannot block the rest.
+      outbox = outbox.filter((o) => o.opId !== op.opId);
+      dead += 1;
+      persistOutbox();
+      lastError = `A change was rejected (${res.status})`;
+      emitSync();
+    }
+    return true;
+  }
+
+  function scheduleRetry() {
+    if (retryTimer || !outbox.length) return;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      if (outbox.length) syncNow();
+    }, RETRY_EVERY_MS);
+    retryTimer.unref?.();
+  }
+
+  function kickFlush() {
+    if (!userId || flushing) return;
+    syncNow();
+  }
+
+  function syncNow() {
+    if (!userId) return Promise.resolve(false);
+    if (flushing) return flushing;
+    flushing = runFlush().then((ok) => ok, () => false).then((ok) => {
+      flushing = null;
+      if (!ok) scheduleRetry();
+      else if (outbox.length) return syncNow();
+      return ok;
+    });
+    return flushing;
+  }
+
+  // ---------- reconcile ----------
+  async function fetchAll(table) {
+    const cfg = TABLES[table];
+    const rows = [];
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const q = [`select=${cfg.select || '*'}`];
+      if (cfg.win) q.push(`${cfg.win}=gte.${addDays(toDay(new Date(now())), -WINDOW_DAYS)}`);
+      q.push(`order=${cfg.order}.desc${cfg.id ? ',id.asc' : ''}`, `limit=${PAGE}`, `offset=${page * PAGE}`);
+      const res = await request(`${cfg.remote}?${q.join('&')}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const part = await res.json();
+      rows.push(...part);
+      if (part.length < PAGE) break;
+    }
+    return rows;
+  }
+
+  const stable = (rows, table) => {
+    const k = TABLES[table].key;
+    return JSON.stringify([...rows].sort((a, b) => (String(a[k]) < String(b[k]) ? -1 : 1)).map((r) => Object.fromEntries(Object.entries(r).sort(([x], [y]) => (x < y ? -1 : 1)))));
+  };
+
+  async function reconcile() {
+    if (!userId) return false;
+    if (reconciling) return reconciling;
+    reconciling = (async () => {
+      const changed = new Set();
+      let failed = false;
+      for (const table of Object.keys(TABLES)) {
+        if (outbox.some((o) => o.table === table)) continue;
+        const v = version[table] || 0;
+        let remote;
+        try {
+          remote = await fetchAll(table);
+        } catch (e) {
+          failed = true;
+          netDown = netDown || e instanceof TypeError;
+          lastError = netDown ? 'Offline' : e.message;
+          continue;
+        }
+        netDown = false;
+        if ((version[table] || 0) !== v || outbox.some((o) => o.table === table)) continue; // phone changed it meanwhile
+        const cfg = TABLES[table];
+        let next = remote;
+        if (cfg.win) {
+          const from = addDays(toDay(new Date(now())), -WINDOW_DAYS);
+          next = remote.concat(data[table].filter((r) => r[cfg.key] < from));
+        }
+        if (stable(next, table) !== stable(data[table], table)) {
+          data[table] = next;
+          changed.add(table);
+        }
+      }
+      if (!failed) {
+        lastReconcile = now();
+        lastError = outbox.length ? lastError : null;
+        persistMeta();
+      }
+      if (changed.size) {
+        persistCache([...changed]);
+        emitChange(changed);
+      }
+      emitSync();
+      return !failed;
+    })().finally(() => { reconciling = null; });
+    return reconciling;
+  }
+
+  // ---------- public ----------
+  async function init(user) {
+    userId = user.id;
+    const meta = await read('meta');
+    data = emptyData();
+    outbox = [];
+    lastReconcile = 0;
+    if (meta && meta.userId === userId) {
+      for (const t of Object.keys(TABLES)) {
+        const rows = await read(`cache:${t}`);
+        if (Array.isArray(rows)) data[t] = rows;
+      }
+      outbox = (await read('outbox')) || [];
+      for (const op of outbox) { // replay: harmless if the cache already holds them
+        if (op.kind === 'put') applyPut(op.table, op.row); else applyRemove(op.table, op.key);
+      }
+      lastReconcile = meta.lastReconcile || 0;
+    } else {
+      await reset();
+      userId = user.id;
+      await persistMeta();
+    }
+    emitChange(Object.keys(TABLES));
+    emitSync();
+    if (outbox.length) syncNow();
+    if (!lastReconcile || now() - lastReconcile >= RECONCILE_EVERY_MS) reconcile();
+  }
+
+  /** The app came back to the front (or the network came back). */
+  function wake() {
+    if (!userId) return;
+    if (outbox.length) syncNow();
+    if (now() - lastReconcile >= RECONCILE_EVERY_MS) reconcile();
+  }
+
+  async function reset() {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+    data = emptyData();
+    outbox = [];
+    lastReconcile = 0;
+    lastError = null;
+    userId = null;
+    await persistChain;
+    for (const t of Object.keys(TABLES)) await storage.del(`${PREFIX}cache:${t}`);
+    await storage.del(`${PREFIX}outbox`);
+    await storage.del(`${PREFIX}meta`);
+    emitChange(Object.keys(TABLES));
+    emitSync();
+  }
+
+  return {
+    init, reset, put, remove, on, syncNow, reconcile, wake,
+    all: (table) => data[table] || [],
+    one: (name) => (name === 'settings' ? { ...SETTINGS_DEFAULTS, ...(data.settings[0] || {}) } : (data[name] || [])[0]),
+    pending: () => outbox.length,
+    state: syncState,
+    settled: async () => { await persistChain; },
+    stop: () => { clearTimeout(retryTimer); retryTimer = null; },
+    dropped: () => dead,
+  };
+}
+
+// ---------- browser storage: IndexedDB, with localStorage as the fallback ----------
+function browserStorage() {
+  const ls = {
+    get: async (k) => localStorage.getItem(k),
+    set: async (k, v) => { localStorage.setItem(k, v); },
+    del: async (k) => { localStorage.removeItem(k); },
+  };
+  if (typeof indexedDB === 'undefined') return ls;
+  let dbp;
+  const open = () => dbp || (dbp = new Promise((resolve, reject) => {
+    const r = indexedDB.open('physiq-v2', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  }));
+  const tx = async (mode, fn) => {
+    const db = await open();
+    return new Promise((resolve, reject) => {
+      const t = db.transaction('kv', mode);
+      const req = fn(t.objectStore('kv'));
+      t.oncomplete = () => resolve(req && req.result);
+      t.onerror = () => reject(t.error);
+    });
+  };
+  return {
+    get: async (k) => (await tx('readonly', (s) => s.get(k))) ?? null,
+    set: (k, v) => tx('readwrite', (s) => s.put(v, k)),
+    del: (k) => tx('readwrite', (s) => s.delete(k)),
+  };
+}
+
+let singleton;
+function lazy() {
+  if (singleton) return singleton;
+  singleton = createStore({
+    fetch: (...a) => fetch(...a),
+    storage: browserStorage(),
+    getToken,
+    refreshToken: refresh,
+    isOnline: () => navigator.onLine,
+  });
+  return singleton;
+}
+
+export const store = new Proxy({}, { get: (_, name) => (...args) => lazy()[name](...args) });

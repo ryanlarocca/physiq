@@ -1,0 +1,98 @@
+// Boot, tab router, view registry, the + button, the "not synced" mark.
+import * as auth from './auth.js';
+import { store } from './store.js';
+import { today } from './lib/dates.js';
+import * as todayView from './views/today.js';
+import * as foodView from './views/food.js';
+import * as gymView from './views/gym.js';
+import * as progressView from './views/progress.js';
+import * as addfood from './views/addfood.js';
+
+const VIEWS = { today: todayView, food: foodView, gym: gymView, progress: progressView };
+const TABS = Object.keys(VIEWS);
+const $ = (id) => document.getElementById(id);
+
+let started = false;
+let current = null;
+const scrollAt = {};
+
+export function go(tab) {
+  if (!TABS.includes(tab)) tab = 'today';
+  if (location.hash !== `#${tab}`) { history.replaceState(null, '', `#${tab}`); }
+  show(tab);
+}
+
+function show(tab) {
+  if (current) scrollAt[current] = window.scrollY;
+  current = tab;
+  for (const t of TABS) {
+    const el = $(`view-${t}`);
+    el.hidden = t !== tab;
+  }
+  document.querySelectorAll('#menu [data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
+  VIEWS[tab].show();
+  window.scrollTo(0, scrollAt[tab] || 0);
+}
+
+function openAdd() {
+  const day = current === 'food' && typeof foodView.shownDay === 'function' ? foodView.shownDay() : today();
+  addfood.open({ day });
+}
+
+function updateSyncMark(s) {
+  const mark = $('syncMark');
+  mark.hidden = !(s.pending > 0);
+  mark.textContent = s.pending > 0 ? 'Not synced' : '';
+}
+
+async function startApp(user) {
+  if (started) return;
+  started = true;
+  auth.setLoadedUser(user.id);
+  $('signin').hidden = true;
+  await store.init(user);
+  for (const t of TABS) VIEWS[t].mount($(`view-${t}`));
+  store.on('change', (changed) => {
+    for (const t of TABS) if (!$(`view-${t}`).hidden) VIEWS[t].refresh(changed);
+  });
+  store.on('sync', updateSyncMark);
+  updateSyncMark(store.state());
+  $('menu').hidden = false;
+  document.querySelectorAll('#menu [data-tab]').forEach((b) => b.addEventListener('click', () => go(b.dataset.tab)));
+  $('plusBtn').addEventListener('click', openAdd);
+  $('syncMark').addEventListener('click', () => store.syncNow());
+  window.addEventListener('hashchange', () => { const t = location.hash.slice(1); if (TABS.includes(t) && t !== current) show(t); });
+  go(location.hash.slice(1));
+}
+
+function showSignIn() {
+  started = false;
+  $('menu').hidden = true;
+  $('syncMark').hidden = true;
+  auth.renderSignIn($('signin'));
+}
+
+function wire() {
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') store.wake(); });
+  window.addEventListener('online', () => store.wake());
+  window.addEventListener('pageshow', (e) => { if (e.persisted) store.wake(); });
+}
+
+async function boot() {
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+  auth.init();
+  auth.onAuth(({ event, user }) => {
+    if (event === 'signed-in') { auth.hideSignIn($('signin')); startApp(user); }
+    if (event === 'signed-out') { if (started) location.reload(); }
+  });
+  wire();
+  const stored = auth.storedSession();
+  if (stored) {
+    startApp(stored.user); // the phone's own copy paints at once
+    auth.validate().then((user) => { if (!user && started) { started = false; location.reload(); } });
+  } else {
+    showSignIn();
+  }
+}
+
+boot();
