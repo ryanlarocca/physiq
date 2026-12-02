@@ -9,7 +9,7 @@ import { PROJECT_URL, getApiKeys, sql } from './sb.mjs';
 
 const require = createRequire('/opt/homebrew/lib/node_modules/');
 const puppeteer = require('puppeteer');
-const V2_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'v2');
+const V2_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SHOTS = '/tmp/physiq-v2-shots';
 const PORT = 8761;
 const MIME = { '.html': 'text/html', '.js': 'application/javascript', '.mjs': 'application/javascript', '.json': 'application/json', '.css': 'text/css', '.png': 'image/png' };
@@ -188,7 +188,7 @@ try {
   await page.reload({ waitUntil: 'networkidle2' });
   const before = dataRequests.length;
   ck('SW controls the page after reload', await page.evaluate(() => !!navigator.serviceWorker.controller));
-  ck('cache named for the version', await page.evaluate(async () => (await caches.keys()).some((k) => k.startsWith('physiq-v2-'))));
+  ck('cache named for the version', await page.evaluate(async () => (await caches.keys()).some((k) => /^physiq-2\.\d+\.\d+/.test(k))));
   ck('reload paints Today from the phone copy', !!(await waitFor(() => page.$eval('#view-today .big', (el) => el.textContent.includes('195.2')), 5000)));
   await sleep(1500);
   ck('reload within 5 minutes: zero data requests', dataRequests.length === before);

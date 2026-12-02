@@ -10,7 +10,7 @@ import { PROJECT_URL, getApiKeys, sql } from './sb.mjs';
 
 const require = createRequire('/opt/homebrew/lib/node_modules/');
 const puppeteer = require('puppeteer');
-const V2_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'v2');
+const V2_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SHOTS = '/tmp/physiq-v2-shots/food';
 const PORT = 8762;
 const MIME = { '.html': 'text/html', '.js': 'application/javascript', '.mjs': 'application/javascript', '.json': 'application/json', '.css': 'text/css', '.png': 'image/png' };

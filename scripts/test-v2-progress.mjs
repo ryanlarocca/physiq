@@ -12,7 +12,7 @@ import { PROJECT_URL, getApiKeys, sql } from './sb.mjs';
 
 const require = createRequire('/opt/homebrew/lib/node_modules/');
 const puppeteer = require('puppeteer');
-const V2_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'v2');
+const V2_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
 const T = await import(pathToFileURL(join(V2_DIR, 'js/lib/trend.js')).href);
 const D = await import(pathToFileURL(join(V2_DIR, 'js/lib/dates.js')).href);
 const SHOTS = '/tmp/physiq-v2-shots/progress';
