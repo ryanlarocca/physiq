@@ -11,11 +11,9 @@ import * as settings from './settings.js';
 
 const RELEVANT = ['settings', 'gym_exercises', 'gym_sets', 'gym_cardio', 'gym_days'];
 const GEAR = '<svg viewBox="0 0 24 24"><path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.4"/><circle cx="8" cy="16" r="2.4"/></svg>';
-const SAME_GUARD_MS = 600;
 
 let root = null;
 let renderedDay = null;
-const lastSame = new Map();
 
 export function mount(el) {
   root = el;
@@ -57,7 +55,7 @@ function sessionCard(day) {
   }
   const lifts = list.map(({ exercise, sets: ss }) => `<div class="ex">
       <button class="n" data-act="log" data-ex="${esc(exercise.id)}">${esc(exercise.name)}</button>
-      <div class="sets">${ss.map(chip).join('')}<button class="set add" data-act="same" data-ex="${esc(exercise.id)}">+ Same again</button></div>
+      <div class="sets">${ss.map(chip).join('')}<button class="set add" data-act="log" data-ex="${esc(exercise.id)}">+ Add set</button></div>
       <div class="last">${lastLine(exercise.id, day)}</div>
     </div>`).join('');
   const cards = todays.length ? `<div class="ex"><div class="n">Cardio</div>
@@ -104,25 +102,10 @@ function onClick(e) {
   const { act, ex, id } = b.dataset;
   if (act === 'settings') return settings.open();
   if (act === 'log') return openExerciseSheet(ex);
-  if (act === 'same') return sameAgain(ex);
   if (act === 'editset') return openSetSheet({ set: sets().find((s) => s.id === id) });
   if (act === 'addex') return openAddExercise();
   if (act === 'addcardio') return openCardioSheet({});
   if (act === 'editcardio') return openCardioSheet({ row: cardio().find((c) => c.id === id) });
-}
-
-function sameAgain(exerciseId) {
-  const t = Date.now();
-  if (t - (lastSame.get(exerciseId) || 0) < SAME_GUARD_MS) return;
-  const day = today();
-  const todays = setsOf(sets(), exerciseId).filter((s) => s.date === day);
-  const prev = todays[todays.length - 1];
-  if (!prev) return;
-  lastSame.set(exerciseId, t);
-  const row = store.put('gym_sets', {
-    exercise_id: exerciseId, date: day, weight_lbs: prev.weight_lbs, reps: prev.reps, notes: null, is_pr: false, created_at: nowIso(),
-  });
-  toast(`Logged ${fmtSet(row)}`, { undo: () => store.remove('gym_sets', row.id) });
 }
 
 // ---------- shared form pieces ----------
@@ -136,7 +119,35 @@ function validDay(v) {
   return /^\d{4}-\d{2}-\d{2}$/.test(v) && v >= RESET_DAY && v <= today();
 }
 
-// ---------- exercise sheet: log a set, best, history, rename, delete ----------
+// ---------- exercise sheet: stays open while he works through his sets ----------
+// The next set is filled in from the one he just did, so most sets are one tap on "Log set". Weight and
+// reps are the iPhone's own spin wheels (native <select>), with −/+ buttons for the usual one-step change.
+const W_STEP = 5;
+const LOG_GUARD_MS = 600;
+
+function weightOptions(current) {
+  const top = Math.max(600, Math.ceil(((Number(current) || 0) + 100) / W_STEP) * W_STEP);
+  const vals = [];
+  for (let w = W_STEP; w <= top; w += W_STEP) vals.push(w);
+  if (current > 0 && !vals.includes(current)) vals.push(current);
+  return vals.sort((a, b) => a - b);
+}
+
+function repOptions(current) {
+  const vals = [];
+  for (let r = 1; r <= 50; r += 1) vals.push(r);
+  if (current > 0 && !vals.includes(current)) vals.push(current);
+  return vals.sort((a, b) => a - b);
+}
+
+/** Fill a wheel with its options and select `value` (null = nothing picked yet). */
+function setWheel(sel, value, options, unit) {
+  const has = value != null && value > 0;
+  sel.innerHTML = (has ? '' : '<option value="">–</option>')
+    + options(has ? value : 0).map((v) => `<option value="${v}">${esc(fmtNum(v))}${unit}</option>`).join('');
+  sel.value = has ? String(value) : '';
+}
+
 function openExerciseSheet(exerciseId) {
   const exercise = exById(exerciseId);
   if (!exercise) return;
@@ -145,61 +156,104 @@ function openExerciseSheet(exerciseId) {
     title: exercise.name,
     onClose: () => unsub && unsub(),
     render(body, close) {
-      const all = sets();
-      const prefill = lastSet(all, exerciseId);
-      const bwStart = prefill ? isBodyweight(prefill) : false;
+      const day0 = today();
+      const todays0 = setsOf(sets(), exerciseId).filter((s) => s.date === day0);
+      const prefill = todays0[todays0.length - 1] || lastSet(sets(), exerciseId);
+      let bw = prefill ? isBodyweight(prefill) : false;
+      let weight = prefill && !bw ? Number(prefill.weight_lbs) : null;
+      let reps = prefill ? Number(prefill.reps) : null;
       body.innerHTML = `
+        <div class="last" id="gLast"></div>
+        <div id="gToday" class="aset-list"></div>
         <div class="bw-row"><span>Bodyweight</span>
-          <button class="switch" id="gBw" role="switch" aria-checked="${bwStart}" aria-label="Bodyweight"><i></i></button></div>
-        <div class="field-pair">
-          <div class="field-row" id="gWRow" ${bwStart ? 'hidden' : ''}><label for="gW">Weight (lb)</label>
-            <input id="gW" class="field" type="text" inputmode="decimal" autocomplete="off" placeholder="0" value="${prefill && !bwStart ? esc(fmtNum(prefill.weight_lbs)) : ''}"></div>
-          <div class="field-row"><label for="gR">Reps</label>
-            <input id="gR" class="field" type="text" inputmode="decimal" autocomplete="off" placeholder="0" value="${prefill ? esc(fmtNum(prefill.reps)) : ''}"></div>
+          <button class="switch" id="gBw" role="switch" aria-checked="${bw}" aria-label="Bodyweight"><i></i></button></div>
+        <div class="wheel-row" id="gWRow" ${bw ? 'hidden' : ''}>
+          <button class="step" data-step="-${W_STEP}" aria-label="${W_STEP} pounds less">−${W_STEP}</button>
+          <select id="gW" class="wheel" aria-label="Weight in pounds"></select>
+          <button class="step" data-step="${W_STEP}" aria-label="${W_STEP} pounds more">+${W_STEP}</button>
         </div>
-        ${dateField('gD', today())}
-        ${field('gN', 'Note (optional)', 'type="text" autocomplete="off" maxlength="200"')}
+        <div class="wheel-row">
+          <button class="step" data-rstep="-1" aria-label="One rep less">−1</button>
+          <select id="gR" class="wheel" aria-label="Reps"></select>
+          <button class="step" data-rstep="1" aria-label="One rep more">+1</button>
+        </div>
+        <button class="link more-link" id="gMore">Different day or a note</button>
+        <div id="gMoreBox" hidden>
+          ${dateField('gD', day0)}
+          ${field('gN', 'Note (optional)', 'type="text" autocomplete="off" maxlength="200"')}
+        </div>
         <p class="hint err" id="gHint"></p>
-        <button class="btn wide" id="gSave">Save set</button>
+        <button class="btn wide" id="gSave">Log set</button>
+        <button class="btn ghost wide" id="gDone">Done</button>
         <div id="gInfo"></div>
         <div class="ex-tools"><button class="link" id="gRename">Rename</button><button class="link danger-link" id="gDelete">Delete exercise</button></div>`;
-      const bw = body.querySelector('#gBw');
-      const wRow = body.querySelector('#gWRow');
-      const hint = body.querySelector('#gHint');
-      bw.onclick = () => {
-        const on = bw.getAttribute('aria-checked') !== 'true';
-        bw.setAttribute('aria-checked', String(on));
-        wRow.hidden = on;
+      const $ = (sel) => body.querySelector(sel);
+      const wSel = $('#gW');
+      const rSel = $('#gR');
+      const hint = $('#gHint');
+      const btn = $('#gSave');
+      const dayIn = $('#gD');
+      const paintW = () => setWheel(wSel, weight, weightOptions, ' lb');
+      const paintR = () => setWheel(rSel, reps, repOptions, ' reps');
+      paintW(); paintR();
+      wSel.onchange = () => { weight = wSel.value === '' ? null : Number(wSel.value); paintW(); hint.textContent = ''; };
+      rSel.onchange = () => { reps = rSel.value === '' ? null : Number(rSel.value); paintR(); hint.textContent = ''; };
+      body.querySelectorAll('[data-step]').forEach((b) => {
+        b.onclick = () => { weight = Math.max(W_STEP, (weight || 0) + Number(b.dataset.step)); paintW(); hint.textContent = ''; };
+      });
+      body.querySelectorAll('[data-rstep]').forEach((b) => {
+        b.onclick = () => { reps = Math.max(1, (reps || 0) + Number(b.dataset.rstep)); paintR(); hint.textContent = ''; };
+      });
+      const bwBtn = $('#gBw');
+      bwBtn.onclick = () => {
+        bw = !bw;
+        bwBtn.setAttribute('aria-checked', String(bw));
+        $('#gWRow').hidden = bw;
       };
-      const info = body.querySelector('#gInfo');
-      const paint = () => { info.innerHTML = exerciseInfo(exerciseId); };
+      $('#gMore').onclick = () => { $('#gMoreBox').hidden = false; $('#gMore').hidden = true; };
+
+      let fresh = null;
+      const paintSets = () => {
+        const day = validDay(dayIn.value) ? dayIn.value : today();
+        const list = setsOf(sets(), exerciseId).filter((s) => s.date === day);
+        const head = day === today() ? 'Today' : fmtDay(day, 'short');
+        $('#gToday').innerHTML = list.length
+          ? `<h3>${esc(head)}</h3>${list.map((s, i) => `<button class="aset${s.id === fresh ? ' fresh' : ''}" data-act="editset" data-id="${esc(s.id)}"><span class="i">${i + 1}</span><b>${esc(fmtSet(s))}</b>${s.notes ? `<span class="note">${esc(s.notes)}</span>` : ''}<span class="chev">›</span></button>`).join('')}`
+          : '';
+        btn.textContent = `Log set ${list.length + 1}`;
+        $('#gLast').innerHTML = lastLine(exerciseId, day);
+      };
+      const info = $('#gInfo');
+      const paint = () => { paintSets(); info.innerHTML = exerciseInfo(exerciseId); };
       paint();
+      dayIn.addEventListener('change', paintSets);
       unsub = store.on('change', (changed) => { if (changed.has('gym_sets')) paint(); });
-      info.addEventListener('click', (e) => {
+      body.addEventListener('click', (e) => {
         const c = e.target.closest('[data-act="editset"]');
         if (c) openSetSheet({ set: sets().find((s) => s.id === c.dataset.id) });
       });
-      let saved = false;
-      const btn = body.querySelector('#gSave');
+
+      let lastTap = 0;
       btn.onclick = () => {
-        if (saved) return;
-        const v = validateSet({ weight: body.querySelector('#gW').value, reps: body.querySelector('#gR').value, bodyweight: bw.getAttribute('aria-checked') === 'true' });
-        const day = body.querySelector('#gD').value;
-        if (v.error) { hint.textContent = v.error; return; }
+        const t = Date.now();
+        if (t - lastTap < LOG_GUARD_MS) return;
+        const v = validateSet({ weight: weight == null ? '' : weight, reps: reps == null ? '' : reps, bodyweight: bw });
+        const day = dayIn.value;
+        if (v.error) { hint.textContent = v.error.replace('Enter the reps, like 10', 'Pick the reps').replace(/^Enter the weight.*/, 'Pick the weight (or switch on Bodyweight)'); return; }
         if (!validDay(day)) { hint.textContent = 'Pick a day from Dec 1 up to today'; return; }
-        saved = true;
-        busy(btn, Promise.resolve().then(() => {
-          const row = store.put('gym_sets', {
-            exercise_id: exerciseId, date: day, weight_lbs: v.weight, reps: v.reps,
-            notes: cleanName(body.querySelector('#gN').value) || null, is_pr: false, created_at: nowIso(),
-          });
-          close();
-          toast(`Logged ${fmtSet(row)}`);
-        }));
+        lastTap = t;
+        hint.textContent = '';
+        const row = store.put('gym_sets', {
+          exercise_id: exerciseId, date: day, weight_lbs: v.weight, reps: v.reps,
+          notes: cleanName($('#gN').value) || null, is_pr: false, created_at: nowIso(),
+        });
+        $('#gN').value = '';
+        fresh = row.id;
+        paint();
       };
-      body.querySelector('#gRename').onclick = () => { close(); openRename(exerciseId); };
-      body.querySelector('#gDelete').onclick = () => deleteExercise(exerciseId, close);
-      setTimeout(() => body.querySelector(bwStart ? '#gR' : '#gW').focus(), 260);
+      $('#gDone').onclick = () => close();
+      $('#gRename').onclick = () => { close(); openRename(exerciseId); };
+      $('#gDelete').onclick = () => deleteExercise(exerciseId, close);
     },
   });
 }
