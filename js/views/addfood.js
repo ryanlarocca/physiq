@@ -165,7 +165,7 @@ function openConfirm({ day, heard, drafts, inputKind, onSaved }) {
           const state = d.food && (d.state === 'raw' || d.state === 'cooked') ? ` · ${d.state}${d.assumed ? ' (assumed)' : ''}` : '';
           return `<div class="fd-item row" data-i="${i}">
             <div><div class="fd-iname">${esc(d.name)}${tag ? `<span class="fd-tag fd-tag-${esc(tag.toLowerCase().replace(' ', '-'))}">${esc(tag)}</span>` : '<span class="fd-tag fd-tag-none">NO MATCH</span>'}</div>
-              <div class="fd-iwhat">${m ? `${amount}${grams}${state}${d.src === 'estimate' ? ' · best guess, snap the label to make it exact' : ''}` : esc(amount)} · <button type="button" class="fd-edit" data-change="${i}">${m ? 'change' : 'find it'}</button></div></div>
+              <div class="fd-iwhat">${m ? `${amount}${grams}${state}${d.src === 'estimate' ? ` · best guess${d.food && d.food.brand && /pollo|chipotle|mcdonald|taco|burger|grill|kitchen|cafe|restaurant|subway|wendy|panda|chick|wingstop|in-n-out|five guys|jack/i.test(d.food.brand) ? '' : ', snap the label to make it exact'}` : ''}` : esc(amount)} · <button type="button" class="fd-edit" data-change="${i}">${m ? 'change' : 'find it'}</button></div></div>
             <div class="fd-k">${m ? `${fmt.cal(m.kcal)} cal<small>${fmt.g(m.protein)} P · ${fmt.g(m.carbs)} C · ${fmt.g(m.fat)} F</small>` : '<small>—</small>'}</div></div>`;
         }).join('');
         main.innerHTML = `${day === today() ? '' : `<p class="fd-sub">Adding to ${esc(fmtDay(day, 'short'))}</p>`}
