@@ -8,10 +8,18 @@ import { calc, tagOf, applyPick } from '../lib/food-draft.js';
 
 export const macroLine = (m) => `${fmt.cal(m.kcal)} cal · ${fmt.g(m.protein)} P · ${fmt.g(m.carbs)} C · ${fmt.g(m.fat)} F`;
 
-/** "per 100 g · 120 cal · 22 P · 0 C · 3 F" for a food or a Food. */
+/**
+ * The numbers the way the package prints them: per serving when the food has a serving ("per 2 scoops (82g) ·
+ * 310 cal · 50 P · 18 C · 4 F"), per 100 g only for foods that have no serving (plain USDA foods like chicken).
+ */
 export function perText(f) {
-  const basis = f.basis === 'serving' ? `per serving${f.serving_g ? ` (${fmtQty(f.serving_g)} g)` : ''}` : 'per 100 g';
-  return `${basis} · ${fmt.cal(f.kcal)} cal · ${fmt.g(f.protein)} P · ${fmt.g(f.carbs)} C · ${fmt.g(f.fat)} F`;
+  const servingName = f.serving_label || (f.serving_g ? `${fmtQty(f.serving_g)} g` : 'serving');
+  if (f.basis === 'serving') return `per ${servingName} · ${fmt.cal(f.kcal)} cal · ${fmt.g(f.protein)} P · ${fmt.g(f.carbs)} C · ${fmt.g(f.fat)} F`;
+  if (f.serving_g) {
+    const k = Number(f.serving_g) / 100;
+    return `per ${servingName} · ${fmt.cal(f.kcal * k)} cal · ${fmt.g(f.protein * k)} P · ${fmt.g(f.carbs * k)} C · ${fmt.g(f.fat * k)} F`;
+  }
+  return `per 100 g · ${fmt.cal(f.kcal)} cal · ${fmt.g(f.protein)} P · ${fmt.g(f.carbs)} C · ${fmt.g(f.fat)} F`;
 }
 
 const tagHtml = (d) => (tagOf(d) ? `<span class="fd-tag">${esc(tagOf(d))}</span>` : '');

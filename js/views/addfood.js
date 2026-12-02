@@ -160,9 +160,8 @@ function openLabelSheet({ food, perContainer, day, onDone }) {
       const defUnit = units.includes('serving') ? 'serving' : 'g';
       body.innerHTML = `<div class="field-row"><label for="lbName">Name</label><input id="lbName" class="field" autocomplete="off" value="${esc(food.name || '')}"></div>
         <div class="fd-lbnums"><div class="lbl">Printed on the label</div><b>${esc(perText(food))}</b>
-          ${food.serving_label ? `<div class="sub">Serving: ${esc(food.serving_label)}</div>` : ''}
           ${perContainer ? `<div class="sub">${esc(fmtQty(perContainer))} servings per container</div>` : ''}</div>
-        <div class="field-row"><label for="lbQty">Log an amount now (optional)</label>
+        <div class="field-row"><label for="lbQty">Log an amount now (optional)${food.serving_label ? ` · 1 serving = ${esc(food.serving_label)}` : ''}</label>
           <div class="fd-amt"><input id="lbQty" class="field" inputmode="decimal" placeholder="e.g. 1" autocomplete="off">
           ${units.length > 1 ? `<div class="seg fd-unit" id="lbUnit"><button type="button" data-u="serving" class="on">servings</button><button type="button" data-u="g">g</button></div>` : `<span class="fd-unit-one">${defUnit === 'g' ? 'g' : 'servings'}</span>`}</div></div>
         <p class="hint" id="lbHint"></p>

@@ -198,7 +198,7 @@ export function renderMyFoodsManager(el) {
     const all = store.all('foods');
     const active = all.filter((f) => !f.archived).sort((a, b) => a.name.localeCompare(b.name));
     const archived = all.filter((f) => f.archived).sort((a, b) => a.name.localeCompare(b.name));
-    const line = (f) => `<button type="button" class="set-line fd-mf" data-food="${esc(f.id)}"><span class="fd-mfname">${esc(f.name)}${f.state && f.state !== 'na' ? ` <span class="fd-state">${esc(f.state)}</span>` : ''}${f.brand ? `<small>${esc(f.brand)}</small>` : ''}</span><span class="muted fd-mfnum">${f.basis === 'serving' ? 'serving' : '100 g'} · ${fmt.cal(f.kcal)} cal</span></button>`;
+    const line = (f) => `<button type="button" class="set-line fd-mf" data-food="${esc(f.id)}"><span class="fd-mfname">${esc(f.name)}${f.state && f.state !== 'na' ? ` <span class="fd-state">${esc(f.state)}</span>` : ''}${f.brand ? `<small>${esc(f.brand)}</small>` : ''}</span><span class="muted fd-mfnum">${f.basis === 'serving' ? `${esc(f.serving_label || 'serving')} · ${fmt.cal(f.kcal)} cal` : f.serving_g ? `${esc(f.serving_label || `${f.serving_g} g`)} · ${fmt.cal((f.kcal * f.serving_g) / 100)} cal` : `100 g · ${fmt.cal(f.kcal)} cal`}</span></button>`;
     el.innerHTML = `${active.length ? active.map(line).join('') : '<p class="hint">No saved foods yet. Foods you log are saved here automatically, so next time it is one tap.</p>'}
       ${archived.length ? `<div class="fd-arch"><div class="lbl" style="margin:14px 0 2px">Archived</div>${archived.map(line).join('')}</div>` : ''}`;
   };
@@ -219,7 +219,10 @@ function editFood(f) {
   sheet({
     title: f.archived ? 'Archived food' : 'Edit food',
     render(body, close) {
-      let basis = f.basis;
+      // A label food is stored per 100 g (so it can be weighed) but edited per serving, as printed on the package.
+      const asServing = f.basis === '100g' && Number(f.serving_g) > 0;
+      const shown = asServing ? { kcal: (f.kcal * f.serving_g) / 100, protein: (f.protein * f.serving_g) / 100, carbs: (f.carbs * f.serving_g) / 100, fat: (f.fat * f.serving_g) / 100 } : f;
+      let basis = asServing ? 'serving' : f.basis;
       let state = f.state || 'na';
       let dflt = !!f.is_default_state;
       const v = (n) => (n == null ? '' : String(+Number(n).toFixed(2)));
@@ -228,10 +231,10 @@ function editFood(f) {
         <div class="field-row"><label for="efBrand">Brand (optional)</label><input id="efBrand" class="field" autocomplete="off" value="${esc(f.brand || '')}"></div>
         <div class="field-row"><label>Numbers are</label><div class="seg" id="efBasis"><button type="button" data-b="100g" class="${basis === '100g' ? 'on' : ''}">Per 100 g</button><button type="button" data-b="serving" class="${basis === 'serving' ? 'on' : ''}">Per serving</button></div></div>
         <div class="field-pair">
-          <div class="field-row"><label for="efKcal">Calories</label><input id="efKcal" class="field" inputmode="decimal" value="${v(f.kcal)}"></div>
-          <div class="field-row"><label for="efPro">Protein (g)</label><input id="efPro" class="field" inputmode="decimal" value="${v(f.protein)}"></div>
-          <div class="field-row"><label for="efCarb">Carbs (g)</label><input id="efCarb" class="field" inputmode="decimal" value="${v(f.carbs)}"></div>
-          <div class="field-row"><label for="efFat">Fat (g)</label><input id="efFat" class="field" inputmode="decimal" value="${v(f.fat)}"></div>
+          <div class="field-row"><label for="efKcal">Calories</label><input id="efKcal" class="field" inputmode="decimal" value="${v(shown.kcal)}"></div>
+          <div class="field-row"><label for="efPro">Protein (g)</label><input id="efPro" class="field" inputmode="decimal" value="${v(shown.protein)}"></div>
+          <div class="field-row"><label for="efCarb">Carbs (g)</label><input id="efCarb" class="field" inputmode="decimal" value="${v(shown.carbs)}"></div>
+          <div class="field-row"><label for="efFat">Fat (g)</label><input id="efFat" class="field" inputmode="decimal" value="${v(shown.fat)}"></div>
           <div class="field-row"><label for="efSg">One serving (g)</label><input id="efSg" class="field" inputmode="decimal" value="${v(f.serving_g)}"></div>
           <div class="field-row"><label for="efSl">Serving called</label><input id="efSl" class="field" autocomplete="off" value="${esc(f.serving_label || '')}"></div>
         </div>
@@ -262,8 +265,12 @@ function editFood(f) {
         if (!name) { $('efHint').textContent = 'Give it a name.'; return; }
         if ([kcal, protein, carbs, fat].includes(null)) { $('efHint').textContent = 'Fill in all four numbers (0 is fine).'; return; }
         const sg = num('efSg');
+        // Per-serving numbers with a gram weight are kept per 100 g, so the food can still be weighed.
+        const per100 = basis === 'serving' && sg > 0;
+        const k = per100 ? 100 / sg : 1;
         store.put('foods', {
-          ...f, name, brand: $('efBrand').value.trim() || null, basis, kcal, protein, carbs, fat,
+          ...f, name, brand: $('efBrand').value.trim() || null, basis: per100 ? '100g' : basis,
+          kcal: kcal * k, protein: protein * k, carbs: carbs * k, fat: fat * k,
           serving_g: sg > 0 ? sg : null, serving_label: $('efSl').value.trim() || null, state, is_default_state: dflt,
         });
         toast('Saved');
