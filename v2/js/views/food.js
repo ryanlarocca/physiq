@@ -134,7 +134,7 @@ function editItem(row) {
     onSave: (nd) => {
       const m = macrosFor(nd.food, nd.qty, nd.unit);
       const keep = nd.foodId || (saved ? saved.id : null);
-      const foodId = nd.food !== food ? ensureFood(nd).id : keep;
+      const foodId = nd.food !== food ? (ensureFood(nd) || { id: null }).id : keep;
       store.put('food_log', {
         ...row, food_id: foodId, name: nd.name, state: nd.state, qty: nd.qty, unit: nd.unit, grams: m.grams,
         kcal: m.kcal, protein: m.protein, carbs: m.carbs, fat: m.fat,

@@ -39,9 +39,11 @@ export function draftFromItem(item, foods, newId = () => crypto.randomUUID()) {
   if (m.kind === 'my_food') {
     const f = foods.find((x) => x.id === m.food_id && !x.archived);
     if (f) { d.food = f; d.foodId = f.id; d.src = 'my_foods'; }
-  } else if (m.kind === 'usda' && m.food) {
+  } else if ((m.kind === 'usda' || m.kind === 'label' || m.kind === 'estimate') && m.food) {
     d.food = m.food;
-    d.src = m.food.source === 'label' ? 'label' : 'usda';
+    d.src = m.kind === 'estimate' || m.food.source === 'estimate' ? 'estimate' : m.food.source === 'label' ? 'label' : 'usda';
+    // A best guess from the model (no database had the food): the numbers themselves are the estimate.
+    if (d.src === 'estimate') { d.estimate = true; d.approx = false; }
   }
   if (d.food) {
     if (STATES.includes(d.food.state)) d.state = d.food.state; // the numbers are for that state: never show another

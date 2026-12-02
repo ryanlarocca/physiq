@@ -28,6 +28,8 @@ function loggedAtFor(day, now = new Date()) {
  * `used` bumps use_count / last_qty / last_unit / last_used_at; a swapped phrase is remembered as an alias.
  */
 export function ensureFood(d, { used = false, iso = new Date().toISOString() } = {}) {
+  // A model's guess is never saved as one of his foods: next time it is guessed again, and a label photo makes it exact.
+  if (d.src === 'estimate' && !d.foodId) return null;
   const foods = store.all('foods');
   let row = d.foodId ? foods.find((f) => f.id === d.foodId) : null;
   if (!row && d.food) row = foods.find((f) => isSameFood(f, d.food)) || null;
@@ -57,7 +59,7 @@ function saveMeal({ day, drafts, inputKind, heard }) {
     if (!m) throw new Error(`No numbers for ${d.name}`);
     return m;
   });
-  const foodIds = drafts.map((d) => ensureFood(d, { used: true, iso }).id);
+  const foodIds = drafts.map((d) => { const row = ensureFood(d, { used: true, iso }); return row ? row.id : null; });
   drafts.forEach((d, i) => {
     const m = macros[i];
     store.put('food_log', {
@@ -101,7 +103,7 @@ function openConfirm({ day, heard, drafts, inputKind, onSaved }) {
           const state = d.food && (d.state === 'raw' || d.state === 'cooked') ? ` · ${d.state}${d.assumed ? ' (assumed)' : ''}` : '';
           return `<div class="fd-item row" data-i="${i}">
             <div><div class="fd-iname">${esc(d.name)}${tag ? `<span class="fd-tag fd-tag-${esc(tag.toLowerCase().replace(' ', '-'))}">${esc(tag)}</span>` : '<span class="fd-tag fd-tag-none">NO MATCH</span>'}</div>
-              <div class="fd-iwhat">${m ? `${amount}${grams}${state}` : esc(amount)} · <button type="button" class="fd-edit" data-change="${i}">${m ? 'change' : 'find it'}</button></div></div>
+              <div class="fd-iwhat">${m ? `${amount}${grams}${state}${d.src === 'estimate' ? ' · best guess, snap the label to make it exact' : ''}` : esc(amount)} · <button type="button" class="fd-edit" data-change="${i}">${m ? 'change' : 'find it'}</button></div></div>
             <div class="fd-k">${m ? `${fmt.cal(m.kcal)} cal<small>${fmt.g(m.protein)} P · ${fmt.g(m.carbs)} C · ${fmt.g(m.fat)} F</small>` : '<small>—</small>'}</div></div>`;
         }).join('');
         body.innerHTML = `${day === today() ? '' : `<p class="fd-sub">Adding to ${esc(fmtDay(day, 'short'))}</p>`}
@@ -246,7 +248,7 @@ export function open({ day } = {}) {
           <button class="fd-rnd" id="fdCam" type="button" aria-label="Photo">${CAMERA}</button>
           <button class="fd-rnd hot" id="fdMic" type="button" aria-label="Dictate">${MIC}</button>
         </div>
-        <input type="file" id="fdFile" accept="image/*" hidden>
+        <input type="file" id="fdFile" accept="image/*" multiple hidden>
         <p class="fd-note" id="fdNote" hidden></p>
         <button class="btn wide" id="fdGo" hidden>Check this meal</button>
         <div class="fd-work" id="fdWork" hidden><i></i><span></span></div>
@@ -303,25 +305,49 @@ export function open({ day } = {}) {
         }, 'Reading your meal…');
       };
 
-      const onPhoto = (file) => {
-        if (!file) return;
+      // One or more photos -> one meal. A single label photo opens the label sheet (save it, maybe log some);
+      // with several photos every readable one becomes lines of the same Check before saving sheet.
+      const onPhotos = (files) => {
+        files = Array.from(files || []).filter(Boolean).slice(0, 6);
+        if (!files.length) return;
         const caption = input.value.trim();
         handle(async () => {
-          const r = await api.analysePhoto(file, caption, store.all('foods'));
-          if (closed) return;
-          if (r.kind === 'label' && r.label && r.label.food) {
+          const all = store.all('foods');
+          const results = [];
+          for (let i = 0; i < files.length; i += 3) { // three at a time keeps a weak signal from timing out
+            const batch = files.slice(i, i + 3).map((f) => api.analysePhoto(f, caption, all).catch((e) => ({ kind: 'error', error: e })));
+            results.push(...(await Promise.all(batch)));
+            if (closed) return;
+          }
+          const failed = results.filter((r) => r.kind === 'error');
+          if (failed.length === results.length) throw failed[0].error;
+          if (files.length === 1 && results[0].kind === 'label' && results[0].label && results[0].label.food) {
+            const r = results[0];
             openLabelSheet({ food: r.label.food, perContainer: r.label.servings_per_container, day: target, onDone: afterSaved });
             return;
           }
-          if ((r.kind === 'scale' || r.kind === 'plate') && Array.isArray(r.items) && r.items.length) {
-            const plate = r.kind === 'plate';
-            const all = store.all('foods');
-            const drafts = r.items.map((it) => draftFromItem(plate ? { ...it, plate: true } : it, all));
-            openConfirm({ day: target, heard: r.heard || null, drafts, inputKind: plate ? 'plate_photo' : 'scale_photo', onSaved: afterSaved });
-            return;
+          const drafts = [];
+          const heard = [];
+          let unread = failed.length;
+          let anyPlate = false;
+          for (const r of results) {
+            if (r.kind === 'label' && r.label && r.label.food) {
+              // a label alone says nothing about the amount: one serving, marked approximate, change it on the sheet
+              const d = draftFromItem({ name: r.label.food.name, state: 'na', qty: 1, unit: 'serving', grams: r.label.food.serving_g, estimate: true, match: { kind: 'label', food: r.label.food } }, all);
+              drafts.push(d);
+              if (r.heard) heard.push(r.heard);
+            } else if ((r.kind === 'scale' || r.kind === 'plate') && Array.isArray(r.items) && r.items.length) {
+              const plate = r.kind === 'plate';
+              anyPlate = anyPlate || plate;
+              drafts.push(...r.items.map((it) => draftFromItem(plate ? { ...it, plate: true } : it, all)));
+              if (r.heard) heard.push(r.heard);
+            } else if (r.kind !== 'error') unread += 1;
           }
-          note('I could not tell what that photo shows. Try a closer shot, or type what you ate.', true);
-        }, 'Looking at your photo…');
+          if (!drafts.length) { note('I could not tell what that photo shows. Try a closer shot, or type what you ate.', true); return; }
+          const kind = anyPlate ? 'plate_photo' : results.some((r) => r.kind === 'scale') ? 'scale_photo' : 'label_photo';
+          openConfirm({ day: target, heard: heard.join(' · ') || null, drafts, inputKind: kind, onSaved: afterSaved });
+          if (unread) toast(`${unread} photo${unread === 1 ? '' : 's'} could not be read and ${unread === 1 ? 'was' : 'were'} left out`);
+        }, files.length > 1 ? `Looking at ${files.length} photos…` : 'Looking at your photo…');
       };
 
       // voice: record the whole description (a pause or a stumble never cuts it off), transcribe it on the server,
@@ -421,7 +447,7 @@ export function open({ day } = {}) {
       $('fdGo').onclick = submit;
       $('fdMic').onclick = startVoice;
       $('fdCam').onclick = () => $('fdFile').click();
-      $('fdFile').addEventListener('change', () => { const f = $('fdFile').files[0]; $('fdFile').value = ''; onPhoto(f); });
+      $('fdFile').addEventListener('change', () => { const fs = Array.from($('fdFile').files || []); $('fdFile').value = ''; onPhotos(fs); });
       body.addEventListener('click', (e) => {
         const chip = e.target.closest('.fd-chip');
         if (!chip || working) return;
