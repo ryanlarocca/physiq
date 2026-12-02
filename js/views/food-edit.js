@@ -49,14 +49,12 @@ export function openItemEditor({ title = 'Change', draft, saveLabel = 'Done', ca
         const stateCtl = allowState && (d.food.state === 'raw' || d.food.state === 'cooked') && d.food.source !== 'label'
           ? `<div class="field-row"><label>Raw or cooked</label><div class="seg" id="fdState">${['raw', 'cooked'].map((s) => `<button type="button" data-s="${s}" class="${s === d.state ? 'on' : ''}">${s === 'raw' ? 'Raw' : 'Cooked'}</button>`).join('')}</div></div>`
           : '';
-        const servingHint = d.food.serving_g
-          ? `1 serving = ${fmtQty(d.food.serving_g)} g${d.food.serving_label ? ` (${esc(d.food.serving_label)})` : ''}. ` : '';
         body.innerHTML = `<div class="fd-ed-head"><b>${esc(d.name)}</b>${tagHtml(d)}</div>
           <div class="field-row"><label for="fdQty">Amount</label>
             <div class="fd-amt"><input id="fdQty" class="field" type="text" inputmode="decimal" autocomplete="off" value="${esc(fmtQty(d.qty))}">${unitCtl}</div></div>
           ${stateCtl}
           <div class="fd-preview" id="fdPrev"></div>
-          <p class="hint">${esc(servingHint)}${esc(perText(d.food))}</p>
+          <p class="hint">${esc(d.food.serving_g || d.food.basis === 'serving' ? perText(d.food).replace(/^per /, '1 serving = ') : perText(d.food))}</p>
           ${canSwap ? '<button class="linkbtn" data-a="swap" style="text-align:left">Not the right food? Swap it</button>' : ''}
           <div class="btns">${canRemove ? '<button class="btn danger" data-a="remove" style="flex:0 0 110px">Remove</button>' : ''}<button class="btn" data-a="save" id="fdEdSave">${esc(saveLabel)}</button></div>`;
         preview();

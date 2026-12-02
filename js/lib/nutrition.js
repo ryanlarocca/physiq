@@ -66,7 +66,8 @@ export function defaultAmount(food) {
   const units = unitsFor(food);
   const qty = Number(food.last_qty);
   if (qty > 0 && units.includes(food.last_unit)) return { qty, unit: food.last_unit };
-  return food.basis === 'serving' ? { qty: 1, unit: 'serving' } : { qty: 100, unit: 'g' };
+  // First time: one serving whenever the food has one (a label food, a counted food); 100 g only for plain weighed foods.
+  return units.includes('serving') ? { qty: 1, unit: 'serving' } : { qty: 100, unit: 'g' };
 }
 
 export function sumMacros(list) {

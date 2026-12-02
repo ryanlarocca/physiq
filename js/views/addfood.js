@@ -476,7 +476,7 @@ export function open({ day } = {}) {
         if (!row) return;
         // A saved food is already checked: the amount sheet logs it in one tap.
         openItemEditor({
-          title: row.name, draft: draftFromSavedFood(row, defaultAmount(row)), saveLabel: 'Log it', canSwap: false,
+          title: 'How much?', draft: draftFromSavedFood(row, defaultAmount(row)), saveLabel: 'Log it', canSwap: false,
           onSave: async (d) => {
             const { totals } = saveMeal({ day: target, drafts: [d], inputKind: 'tap', heard: null });
             afterSaved();

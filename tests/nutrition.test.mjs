@@ -84,6 +84,8 @@ test('defaultAmount: last used amount, else a sensible start', () => {
   assert.deepEqual(defaultAmount({ basis: '100g', serving_g: 118, last_qty: 2, last_unit: 'serving' }), { qty: 2, unit: 'serving' });
   assert.deepEqual(defaultAmount({ basis: '100g', serving_g: null, last_qty: 2, last_unit: 'serving' }), { qty: 100, unit: 'g' });
   assert.deepEqual(defaultAmount({ basis: 'serving', last_qty: null }), { qty: 1, unit: 'serving' });
+  // a label food (per 100 g with a serving) starts at 1 serving, never 100 g (the '61 P' confusion, 12-01)
+  assert.deepEqual(defaultAmount({ basis: '100g', serving_g: 82, last_qty: null }), { qty: 1, unit: 'serving' });
 });
 
 test('normPhrase, withAlias, fmtQty, sumMacros, leftOver', () => {
