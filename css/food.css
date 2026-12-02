@@ -103,3 +103,6 @@
 
 .fd-lbprev { font-size: 17px; font-weight: 700; margin: 4px 2px 0; font-variant-numeric: tabular-nums; }
 .fd-lbprev:empty { display: none; }
+
+.fd-fix { display: flex; gap: 10px; align-items: center; margin: 2px 0 10px; }
+.fd-fix .field { flex: 1; min-width: 0; }

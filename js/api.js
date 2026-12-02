@@ -79,6 +79,11 @@ export async function analysePhoto(file, caption, foods) {
 }
 
 /** [{ fdc_id, description, food }] */
+/** "I had 2 of them": what to change on the Check sheet. -> { changes, added:[Item] } */
+export function reviseMeal(instruction, lines, foods) {
+  return call('/api/food/revise', { method: 'POST', body: { instruction, lines, myFoods: myFoodsPayload(foods) } });
+}
+
 /** Speech to text for a recorded meal description. Returns the words (may be ''). */
 export async function transcribe(blob) {
   const audioBase64 = await blobToBase64(blob);

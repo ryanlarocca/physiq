@@ -9,6 +9,7 @@ import { dayTotals, defaultAmount, sumMacros, unitsFor, withAlias, isSameFood, n
 import { draftFromItem, draftFromSavedFood, calc, logSource, tagOf } from '../lib/food-draft.js';
 import { esc, fmt, sheet, toast, busy, confirmSheet } from '../ui.js';
 import { openItemEditor, perText } from './food-edit.js';
+import { createRecorder } from '../lib/recorder.js';
 
 const CAMERA = '<svg viewBox="0 0 24 24"><path d="M4 8h3l1.6-2.4h6.8L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.4"/></svg>';
 const MIC = '<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>';
@@ -82,10 +83,71 @@ async function afterSave(day, totals) {
 
 function openConfirm({ day, heard, drafts, inputKind, onSaved }) {
   let list = drafts.slice();
+  let fixRec = null;
   let saving = false;
   sheet({
     title: 'Check before saving',
+    onClose: () => { if (fixRec) fixRec.cancel(); },
     render(body, close) {
+      // "Something to fix?" stays put while the lines below re-draw, so typing or recording is never lost.
+      body.innerHTML = `<div class="fd-fix"><input id="fxText" class="field" enterkeyhint="send" autocomplete="off" placeholder="Something to fix? Say “I had 2 of them”">
+          <button class="fd-rnd hot" id="fxMic" type="button" aria-label="Say what to fix">${MIC}</button></div>
+        <p class="fd-note" id="fxNote" hidden></p>
+        <div id="fdMain"></div>`;
+      const main = body.querySelector('#fdMain');
+      const fxNote = (t, err) => { const n = body.querySelector('#fxNote'); n.hidden = !t; n.textContent = t || ''; n.classList.toggle('err', !!err); };
+      let fixing = false;
+      const applyFix = async (said) => {
+        said = String(said || '').trim();
+        if (!said || fixing) return;
+        fixing = true;
+        fxNote('Updating…');
+        try {
+          const lines = list.map((d) => ({ name: d.name, qty: d.qty, unit: d.unit, serving_label: d.food ? d.food.serving_label || null : null }));
+          const r = await api.reviseMeal(said, lines, store.all('foods'));
+          const changes = (r.changes || []).slice().sort((a, b) => b.index - a.index);
+          for (const c of changes) {
+            const d = list[c.index];
+            if (!d) continue;
+            if (c.action === 'remove') { list.splice(c.index, 1); continue; }
+            const next = { ...d, approx: false };
+            if (c.action === 'multiply' && c.factor > 0) next.qty = Math.round(d.qty * c.factor * 100) / 100;
+            if (c.action === 'set' && c.qty > 0) {
+              const units = d.food ? unitsFor(d.food) : [c.unit];
+              if (units.includes(c.unit)) { next.unit = c.unit; next.qty = c.qty; }
+              else if (c.unit === 'g' && d.food && d.food.serving_g) { next.unit = 'serving'; next.qty = Math.round((c.qty / d.food.serving_g) * 100) / 100; }
+              else if (c.unit === 'serving' && d.food && d.food.serving_g) { next.unit = 'g'; next.qty = c.qty * d.food.serving_g; }
+            }
+            list[c.index] = next;
+          }
+          const all = store.all('foods');
+          for (const it of r.added || []) list.push(draftFromItem(it, all));
+          const n = changes.length + (r.added || []).length;
+          body.querySelector('#fxText').value = '';
+          fxNote(n ? '' : 'I did not see anything to change in that. Try “make it 2” or “remove the rice”.', !n);
+          draw();
+        } catch (e) {
+          fxNote(e.message || 'That did not go through. Try again.', true);
+        } finally {
+          fixing = false;
+        }
+      };
+      fixRec = createRecorder({
+        onStart: () => { body.querySelector('#fxMic').classList.add('listening'); fxNote('Listening… tap the mic when you are done'); },
+        onStop: () => { const m = body.querySelector('#fxMic'); if (m) m.classList.remove('listening'); },
+        onBlob: async (blob) => {
+          fxNote('Writing down what you said…');
+          try {
+            const words = await api.transcribe(blob);
+            if (!words) { fxNote('I did not catch that. Tap the mic and try again.', true); return; }
+            body.querySelector('#fxText').value = words;
+            await applyFix(words);
+          } catch (e) { fxNote('Voice did not go through. Type it instead.', true); }
+        },
+        onError: (why) => fxNote(why === 'short' ? 'That was too short. Tap the mic and say it.' : why === 'denied' ? 'Physiq is not allowed to use the microphone. Type it instead.' : 'Voice is not available here. Type it instead.', why !== 'short'),
+      });
+      body.querySelector('#fxMic').onclick = () => (fixRec.recording ? fixRec.stop() : (fixRec.supported() ? fixRec.start() : (body.querySelector('#fxText').focus(), fxNote('Type what to fix, or use the mic on your keyboard.'))));
+      body.querySelector('#fxText').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyFix(e.target.value); } });
       const draw = () => {
         const s = store.one('settings');
         const resolved = list.map((d) => calc(d));
@@ -106,7 +168,7 @@ function openConfirm({ day, heard, drafts, inputKind, onSaved }) {
               <div class="fd-iwhat">${m ? `${amount}${grams}${state}${d.src === 'estimate' ? ' · best guess, snap the label to make it exact' : ''}` : esc(amount)} · <button type="button" class="fd-edit" data-change="${i}">${m ? 'change' : 'find it'}</button></div></div>
             <div class="fd-k">${m ? `${fmt.cal(m.kcal)} cal<small>${fmt.g(m.protein)} P · ${fmt.g(m.carbs)} C · ${fmt.g(m.fat)} F</small>` : '<small>—</small>'}</div></div>`;
         }).join('');
-        body.innerHTML = `${day === today() ? '' : `<p class="fd-sub">Adding to ${esc(fmtDay(day, 'short'))}</p>`}
+        main.innerHTML = `${day === today() ? '' : `<p class="fd-sub">Adding to ${esc(fmtDay(day, 'short'))}</p>`}
           ${heard ? `<p class="fd-heard">Heard: <b>“${esc(heard)}”</b></p>` : ''}
           <div class="fd-items">${lines}</div>
           <div class="fd-total row"><b>${fmt.cal(t.kcal)} cal</b><span>${fmt.g(t.protein)} P · ${fmt.g(t.carbs)} C · ${fmt.g(t.fat)} F</span></div>
@@ -132,6 +194,7 @@ function openConfirm({ day, heard, drafts, inputKind, onSaved }) {
         if (e.target.closest('#fdCancel')) return close();
         const save = e.target.closest('#fdSave');
         if (!save || saving) return;
+        if (!list.length) { toast('Nothing to save. Cancel, or say what you had.'); return; }
         if (list.some((d) => !calc(d))) { toast('Find or remove the item with no match first'); return; }
         saving = true;
         await busy(save, Promise.resolve().then(async () => {

@@ -68,6 +68,13 @@ const api = { calls: [], photoMeta: null };
 function canned(req, body) {
   const u = new globalThis.URL(req.url());
   if (u.pathname === '/api/health') return { ok: true, version: 'test' };
+  if (u.pathname === '/api/food/revise') {
+    const said = String(body.instruction || '').toLowerCase();
+    if (said.includes('2 of them')) return { changes: [{ index: 0, action: 'multiply', factor: 2, qty: null, unit: null }], added: [] };
+    if (said.includes('remove')) return { changes: [{ index: 0, action: 'remove', factor: null, qty: null, unit: null }], added: [] };
+    if (said.includes('banana')) return { changes: [], added: [item('Banana', F.banana, 1, 'serving', { grams: 118 })] };
+    return { changes: [], added: [] };
+  }
   if (u.pathname === '/api/food/transcribe') return { text: body && body.audioBase64 ? 'voice porridge' : '' };
   if (u.pathname === '/api/food/search') {
     const state = u.searchParams.get('state');
@@ -375,6 +382,24 @@ try {
   ck('jar photo: LABEL line, 41.6 g, 260 cal', (await text('.fd-items')).includes('LABEL') && (await text('.fd-items')).includes('41.6 g') && (await text('.fd-items')).includes('260 cal'));
   await click('#fdSave');
   ck('jar row saved at 260 cal and the label food kept in My foods', !!(await waitFor(async () => { const r = await dbFood(`and name ilike '%peanut%'`); return r.length === 1 && near(r[0].kcal, 260) ? r : null; })));
+  await sleep(600);
+  // fix it by saying so on the Check sheet: "I had 2 of them", then add a banana
+  await sendPhoto('scale');
+  await confirmOpen();
+  const fixBefore = await text('.fd-total');
+  await setVal('#fxText', 'I had 2 of them');
+  await page.focus('#fxText'); await page.keyboard.press('Enter');
+  await waitFor(async () => (await text('.fd-items')).includes('160 g'));
+  ck('"I had 2 of them" doubles the line (80 g -> 160 g, 311 -> 622 cal)', (await text('.fd-items')).includes('160 g') && (await text('.fd-total')).includes('622 cal') && fixBefore.includes('311 cal'));
+  await setVal('#fxText', 'and a banana');
+  await page.focus('#fxText'); await page.keyboard.press('Enter');
+  await waitFor(async () => (await text('.fd-items')).includes('Banana'));
+  ck('"and a banana" adds a line', (await text('.fd-items')).includes('Banana'));
+  ck('fix box stays usable after the redraw', !!(await page.$('#fxText')) && (await page.$eval('#fxText', (i) => i.value)) === '');
+  await click('#fdSave');
+  const fixedRows = await waitFor(async () => { const r = await dbFood(`and input_kind='scale_photo' and grams > 150 and name = 'Oats'`); return r.length ? r : null; });
+  if (!fixedRows) console.log('    scale rows now:', JSON.stringify((await dbFood(`and input_kind='scale_photo'`)).map((x) => [x.name, x.grams, x.meal_id.slice(0, 6)])));
+  ck('fixed meal saved: oats 160 g + banana in the same meal', !!fixedRows && (await dbFood(`and meal_id='${fixedRows && fixedRows[0].meal_id}'`)).some((x) => x.name === 'Banana'));
   await sleep(600);
   // several photos -> one meal
   await openPlus();
