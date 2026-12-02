@@ -72,8 +72,34 @@ function showSignIn() {
   auth.renderSignIn($('signin'));
 }
 
+// iPhone "Undo Typing" pop-up (Ryan 12-2): Safari keeps the typing history from the
+// add-food / set boxes after they close, and picking the phone up (shake-to-undo)
+// offers to undo it. WebKit wipes that history whenever a script sets a text box's
+// value, so we set a hidden box's value when typing ends and when the app hides.
+let undoSink = null;
+function clearTypingHistory() {
+  if (!undoSink) {
+    undoSink = document.createElement('textarea');
+    undoSink.setAttribute('aria-hidden', 'true');
+    undoSink.tabIndex = -1;
+    undoSink.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;';
+    document.body.appendChild(undoSink);
+  }
+  undoSink.value = String(Date.now());
+}
+const isTextBox = (el) => el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !['button', 'checkbox', 'radio', 'file', 'submit', 'range'].includes(el.type)));
+
 function wire() {
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') store.wake(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') store.wake();
+    else clearTypingHistory();
+  });
+  document.addEventListener('focusout', (e) => {
+    if (!isTextBox(e.target) || e.target === undoSink) return;
+    // Only once no other text box has focus (moving between boxes keeps the history for undo while typing).
+    setTimeout(() => { if (!isTextBox(document.activeElement)) clearTypingHistory(); }, 300);
+  });
+  window.addEventListener('pagehide', clearTypingHistory);
   window.addEventListener('online', () => store.wake());
   window.addEventListener('pageshow', (e) => { if (e.persisted) store.wake(); });
 }
