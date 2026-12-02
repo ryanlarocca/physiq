@@ -88,6 +88,7 @@ function canned(req, body) {
     if (text.includes('chicken again')) return { heard: body.text, items: [{ name: 'Chicken breast', state: 'raw', assumed_state: true, qty: 250, unit: 'g', grams: 250, estimate: false, match: { kind: 'my_food', food_id: mine('Chicken breast').id } }] };
     if (text.includes('swap')) return { heard: body.text, items: [item('chicken', F.thigh, 200, 'g')] };
     if (text.includes('zorblax')) return { heard: body.text, items: [{ name: 'zorblax chips', state: 'na', assumed_state: false, qty: 1, unit: 'serving', grams: 28, estimate: true, match: { kind: 'estimate', food: { name: 'Zorblax chips', brand: null, state: 'na', source: 'estimate', fdc_id: null, basis: 'serving', kcal: 140, protein: 2, carbs: 19, fat: 6, serving_g: 28, serving_label: '1 oz (16 chips)' } } }] };
+    if (text.includes('pear')) return { heard: body.text, items: [item('Banana', F.banana, 1, 'serving', { grams: 118 })] };
     if (text.includes('mystery')) return { heard: body.text, items: [{ name: 'Dragon smoothie', state: 'na', assumed_state: false, qty: 200, unit: 'g', grams: 200, estimate: false, match: { kind: 'none' } }] };
     if (text.includes('voice')) return { heard: body.text, items: [item('Oats', F.oats, 50, 'g')] };
     if (text.includes('empty')) return { heard: body.text, items: [] };
@@ -97,6 +98,8 @@ function canned(req, body) {
     api.photoMeta = { mimeType: body.mimeType, caption: body.caption, bytes: Buffer.from(body.imageBase64, 'base64') };
     if (body.caption === 'label') return { kind: 'label', label: { food: F.bar, servings_per_container: 4 } };
     if (body.caption === 'scale') return { kind: 'scale', heard: 'Scale shows 80 g', items: [item('Oats', F.oats, 80, 'g')] };
+    if (body.caption === 'menu') return { kind: 'menu', heard: 'El Pollo Loco menu board', menu: { restaurant: 'El Pollo Loco', items: [{ name: 'Double Chicken Bowl', calories_text: '930-1390 CAL' }, { name: 'Classic Chicken Tostada', calories_text: '830-1280 CAL' }] } };
+    if (String(body.caption || '').includes('Double Chicken Bowl')) return { kind: 'plate', heard: 'menu, he had the bowl', items: [{ name: 'Double chicken bowl', state: 'na', assumed_state: false, estimate: true, qty: 1, unit: 'serving', grams: 683, match: { kind: 'estimate', food: { name: 'Double Chicken Bowl', brand: 'El Pollo Loco', state: 'na', source: 'estimate', fdc_id: null, basis: 'serving', kcal: 930, protein: 74, carbs: 87, fat: 33, serving_g: 683, serving_label: '1 bowl' } } }] };
     if (body.caption === 'jar') return { kind: 'scale', heard: 'Scale -41.6 g, label 200 cal per 32 g', items: [{ name: 'honey peanut butter', state: 'na', assumed_state: false, estimate: false, qty: 41.6, unit: 'g', grams: 41.6, match: { kind: 'label', food: { name: 'Honey peanut butter', brand: 'Skippy', state: 'na', source: 'label', fdc_id: null, basis: '100g', kcal: 625, protein: 21.875, carbs: 18.75, fat: 50, serving_g: 32, serving_label: '2 Tbsp (32g)' } } }] };
     if (body.caption === 'meal') { api.multi = (api.multi || 0) + 1; return api.multi % 2 ? { kind: 'scale', heard: 'Scale shows 80 g', items: [item('Oats', F.oats, 80, 'g')] } : { kind: 'label', heard: 'Bar label', label: { food: F.bar, servings_per_container: 4 } }; }
     if (body.caption === 'plate') return { kind: 'plate', heard: 'A plate of chicken and rice', items: [item('Chicken breast', F.chicken, 150, 'g', { estimate: true }), item('White rice', F.rice, 180, 'g', { estimate: true })] };
@@ -411,9 +414,26 @@ try {
   await click('#fdSave');
   ck('two photos saved as one meal', !!(await waitFor(async () => { const r = await dbFood(`and input_kind='scale_photo' and meal_id in (select meal_id from food_log where name='${F.bar.name.replace(/'/g, "''")}')`); return r.length === 2 ? r : null; })));
   await sleep(600);
-  // unknown
+  // a menu photo: it asks which one, he taps it, the photo goes again with his answer
+  await sendPhoto('menu');
+  await page.waitForSelector('.fd-choice', { timeout: 10000 });
+  ck('menu photo: asks "Which one did you have?" with the items', (await text('.sheet-title')).includes('Which one') || (await page.evaluate(() => [...document.querySelectorAll('.sheet-title')].some((t) => t.textContent.includes('Which one')))));
+  ck('menu items listed with their printed calories', (await page.evaluate(() => [...document.querySelectorAll('.fd-choice')].map((b) => b.innerText).join(' | '))).includes('930-1390 CAL'));
+  await clickText('.fd-choice', 'Double Chicken Bowl');
+  await confirmOpen();
+  ck('menu pick -> Check sheet with the bowl (930 cal, ESTIMATE)', (await text('.fd-items')).includes('930 cal') && (await text('.fd-items')).includes('ESTIMATE'));
+  ck('the photo was sent again with his answer and the restaurant', api.photoMeta && /Double Chicken Bowl \(from El Pollo Loco\)/.test(api.photoMeta.caption || ''));
+  await click('#fdSave');
+  ck('menu bowl saved as an estimate', !!(await waitFor(async () => { const r = await dbFood(`and kcal > 900 and source='estimate' and input_kind='plate_photo'`); return r.length ? r : null; })));
+  await sleep(600);
+  // a photo it cannot read: it asks "What is this?", he types it, and his words log it
   await sendPhoto('something else');
-  ck('unknown photo: friendly message, nothing saved', !!(await hasText('#fdNote', 'could not tell')));
+  await page.waitForSelector('#qText', { timeout: 10000 });
+  ck('unreadable photo: asks "What is this?" and keeps the photo', !!(await page.$('.fd-qimg')) && (await page.evaluate(() => [...document.querySelectorAll('.sheet-title')].some((t) => t.textContent.includes('What is this')))));
+  await setVal('#qText', 'a pear');
+  await click('#qGo');
+  await confirmOpen();
+  ck('his words log it when the photo still says nothing', (await text('.fd-items')).includes('Banana'));
   await closeAllSheets();
 
   // a food no database knows: a marked best guess, logged, never saved as one of his foods

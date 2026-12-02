@@ -106,3 +106,9 @@
 
 .fd-fix { display: flex; gap: 10px; align-items: center; margin: 2px 0 10px; }
 .fd-fix .field { flex: 1; min-width: 0; }
+
+.fd-qimg { display: block; width: 100%; max-height: 180px; object-fit: cover; border-radius: 14px; margin: 2px 0 12px; }
+.fd-choices { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; max-height: 38vh; overflow-y: auto; }
+.fd-choice { text-align: left; background: var(--card2); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; min-height: 48px; color: var(--text); }
+.fd-choice b { display: block; font-size: 15px; font-weight: 600; }
+.fd-choice small { display: block; color: var(--muted); font-size: 12.5px; margin-top: 2px; }

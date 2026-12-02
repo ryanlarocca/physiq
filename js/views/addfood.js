@@ -299,6 +299,59 @@ function openLabelSheet({ food, perContainer, day, onDone }) {
   });
 }
 
+// ---------- a photo that needs his words (a menu, or something it could not read) ----------
+
+/**
+ * Keeps the photo and asks him: menu items as buttons, plus a box and a mic. onAnswer(text) gets what he picked,
+ * typed or said; the caller sends the same photo again with that as the caption.
+ */
+function openPhotoQuestion({ file, question, choices = [], onAnswer }) {
+  let rec = null;
+  sheet({
+    title: question,
+    onClose: () => { if (rec) rec.cancel(); },
+    render(body, close) {
+      const url = URL.createObjectURL(file);
+      body.innerHTML = `<img class="fd-qimg" src="${url}" alt="">
+        ${choices.length ? `<div class="fd-choices">${choices.map((c, i) => `<button type="button" class="fd-choice" data-i="${i}"><b>${esc(c.name)}</b>${c.calories_text ? `<small>${esc(c.calories_text)}</small>` : ''}</button>`).join('')}</div>` : ''}
+        <div class="fd-fix"><input id="qText" class="field" enterkeyhint="send" autocomplete="off" placeholder="${choices.length ? 'Or say what you had' : 'Say or type what it is'}">
+          <button class="fd-rnd hot" id="qMic" type="button" aria-label="Say it">${MIC}</button></div>
+        <p class="fd-note" id="qNote" hidden></p>
+        <button class="btn wide" id="qGo">Continue</button>`;
+      const $ = (id) => body.querySelector('#' + id);
+      const note = (t, err) => { $('qNote').hidden = !t; $('qNote').textContent = t || ''; $('qNote').classList.toggle('err', !!err); };
+      const answer = (text) => {
+        text = String(text || '').trim();
+        if (!text) { note('Pick one, or say or type what you had.', true); return; }
+        URL.revokeObjectURL(url);
+        close();
+        onAnswer(text);
+      };
+      body.addEventListener('click', (e) => {
+        const c = e.target.closest('.fd-choice');
+        if (c) answer(choices[Number(c.dataset.i)].name);
+      });
+      $('qGo').onclick = () => answer($('qText').value);
+      $('qText').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); answer(e.target.value); } });
+      rec = createRecorder({
+        onStart: () => { $('qMic').classList.add('listening'); note('Listening… tap the mic when you are done'); },
+        onStop: () => { const m = $('qMic'); if (m) m.classList.remove('listening'); },
+        onBlob: async (blob) => {
+          note('Writing down what you said…');
+          try {
+            const words = await api.transcribe(blob);
+            if (!words) { note('I did not catch that. Tap the mic and try again.', true); return; }
+            $('qText').value = words;
+            answer(words);
+          } catch { note('Voice did not go through. Type it instead.', true); }
+        },
+        onError: (why) => note(why === 'short' ? 'That was too short. Tap the mic and say it.' : 'Voice is not available here. Type it instead.', why !== 'short'),
+      });
+      $('qMic').onclick = () => (rec.recording ? rec.stop() : (rec.supported() ? rec.start() : ($('qText').focus(), note('Type it, or use the mic on your keyboard.'))));
+    },
+  });
+}
+
 // ---------- the + sheet ----------
 
 export function open({ day } = {}) {
@@ -405,6 +458,23 @@ export function open({ day } = {}) {
           }
           const failed = results.filter((r) => r.kind === 'error');
           if (failed.length === results.length) throw failed[0].error;
+          // One photo that needs his words (a menu, or something it could not read): keep it and ask.
+          if (files.length === 1 && (results[0].kind === 'menu' || results[0].kind === 'unknown')) {
+            const r = results[0];
+            const menu = r.kind === 'menu' && r.menu ? r.menu : null;
+            openPhotoQuestion({
+              file: files[0],
+              question: menu ? 'Which one did you have?' : 'What is this?',
+              choices: menu ? menu.items : [],
+              onAnswer: (words) => {
+                const said = menu && menu.restaurant && !words.toLowerCase().includes(menu.restaurant.toLowerCase()) ? `${words} (from ${menu.restaurant})` : words;
+                input.value = said;
+                input.dispatchEvent(new Event('input'));
+                retryPhoto(files[0], said);
+              },
+            });
+            return;
+          }
           if (files.length === 1 && results[0].kind === 'label' && results[0].label && results[0].label.food) {
             const r = results[0];
             openLabelSheet({ food: r.label.food, perContainer: r.label.servings_per_container, day: target, onDone: afterSaved });
@@ -432,6 +502,29 @@ export function open({ day } = {}) {
           openConfirm({ day: target, heard: heard.join(' · ') || null, drafts, inputKind: kind, onSaved: afterSaved });
           if (unread) toast(`${unread} photo${unread === 1 ? '' : 's'} could not be read and ${unread === 1 ? 'was' : 'were'} left out`);
         }, files.length > 1 ? `Looking at ${files.length} photos…` : 'Looking at your photo…');
+      };
+
+      const retryPhoto = (file, caption) => {
+        handle(async () => {
+          const all = store.all('foods');
+          const r = await api.analysePhoto(file, caption, all);
+          if (closed) return;
+          if ((r.kind === 'scale' || r.kind === 'plate') && Array.isArray(r.items) && r.items.length) {
+            const plate = r.kind === 'plate';
+            openConfirm({ day: target, heard: caption, drafts: r.items.map((it) => draftFromItem(plate ? { ...it, plate: true } : it, all)), inputKind: plate ? 'plate_photo' : 'scale_photo', onSaved: afterSaved });
+            return;
+          }
+          if (r.kind === 'label' && r.label && r.label.food) {
+            openLabelSheet({ food: r.label.food, perContainer: r.label.servings_per_container, day: target, onDone: afterSaved });
+            return;
+          }
+          // The photo still does not settle it: his words alone are enough to log it.
+          const p = await api.parseMeal(caption, all);
+          if (closed) return;
+          const drafts = (p.items || []).map((it) => draftFromItem(it, all));
+          if (!drafts.length) { note('I still could not work that out. Type what you ate, like "chicken bowl from El Pollo Loco".', true); return; }
+          openConfirm({ day: target, heard: caption, drafts, inputKind: 'text', onSaved: afterSaved });
+        }, 'Looking again with what you said…');
       };
 
       // voice: record the whole description (a pause or a stumble never cuts it off), transcribe it on the server,
