@@ -5,7 +5,7 @@ import { store } from '../store.js';
 import * as api from '../api.js';
 import { today, fmtDay, parseDay } from '../lib/dates.js';
 import { activeFast, endFast } from '../lib/fast.js';
-import { dayTotals, defaultAmount, sumMacros, unitsFor, withAlias, isSameFood, normPhrase, fmtQty } from '../lib/nutrition.js';
+import { dayTotals, defaultAmount, sumMacros, unitsFor, withAlias, isSameFood, normPhrase, fmtQty, safeMacros } from '../lib/nutrition.js';
 import { draftFromItem, draftFromSavedFood, calc, logSource, tagOf } from '../lib/food-draft.js';
 import { esc, fmt, sheet, toast, busy, confirmSheet } from '../ui.js';
 import { openItemEditor, perText } from './food-edit.js';
@@ -153,62 +153,84 @@ function openConfirm({ day, heard, drafts, inputKind, onSaved }) {
 // ---------- label photo ----------
 
 function openLabelSheet({ food, perContainer, day, onDone }) {
+  // From the + he is logging food: the label sheet logs in one tap (1 serving filled in) and keeps the food in
+  // My foods for next time. "Only save it" is the side door. (12-01: "Save to My foods" as the main button
+  // saved the powder but logged nothing, and he thought the app lost it.)
   sheet({
     title: 'Nutrition label',
     render(body, close) {
       const units = unitsFor(food);
-      const defUnit = units.includes('serving') ? 'serving' : 'g';
+      const hasServing = units.includes('serving');
+      let unit = hasServing ? 'serving' : 'g';
       body.innerHTML = `<div class="field-row"><label for="lbName">Name</label><input id="lbName" class="field" autocomplete="off" value="${esc(food.name || '')}"></div>
         <div class="fd-lbnums"><div class="lbl">Printed on the label</div><b>${esc(perText(food))}</b>
           ${perContainer ? `<div class="sub">${esc(fmtQty(perContainer))} servings per container</div>` : ''}</div>
-        <div class="field-row"><label for="lbQty">Log an amount now (optional)${food.serving_label ? ` · 1 serving = ${esc(food.serving_label)}` : ''}</label>
-          <div class="fd-amt"><input id="lbQty" class="field" inputmode="decimal" placeholder="e.g. 1" autocomplete="off">
-          ${units.length > 1 ? `<div class="seg fd-unit" id="lbUnit"><button type="button" data-u="serving" class="on">servings</button><button type="button" data-u="g">g</button></div>` : `<span class="fd-unit-one">${defUnit === 'g' ? 'g' : 'servings'}</span>`}</div></div>
+        <div class="field-row"><label for="lbQty">How much did you have?${food.serving_label && hasServing ? ` · 1 serving = ${esc(food.serving_label)}` : ''}</label>
+          <div class="fd-amt"><input id="lbQty" class="field" inputmode="decimal" autocomplete="off" value="${hasServing ? '1' : ''}" placeholder="${hasServing ? '1' : 'grams'}">
+          ${units.length > 1 ? `<div class="seg fd-unit" id="lbUnit"><button type="button" data-u="serving" class="on">servings</button><button type="button" data-u="g">g</button></div>` : `<span class="fd-unit-one">${unit === 'g' ? 'g' : 'servings'}</span>`}</div></div>
+        <p class="fd-lbprev" id="lbPrev"></p>
         <p class="hint" id="lbHint"></p>
-        <div class="btns"><button class="btn ghost" id="lbCancel" style="flex:0 0 110px">Cancel</button><button class="btn" id="lbSave">Save to My foods</button></div>`;
+        <div class="btns"><button class="btn ghost" id="lbCancel" style="flex:0 0 110px">Cancel</button><button class="btn" id="lbSave">Log it</button></div>
+        <button type="button" class="linkbtn" id="lbOnly" style="margin-top:12px">Only save it to My foods, don't log</button>`;
       const $ = (id) => body.querySelector('#' + id);
-      let unit = defUnit;
       const qtyVal = () => {
         const raw = $('lbQty').value.trim().replace(',', '.');
         const v = Number(raw);
-        return raw === '' ? 0 : (Number.isFinite(v) && v > 0 ? v : NaN);
+        return raw === '' ? NaN : (Number.isFinite(v) && v > 0 ? v : NaN);
       };
-      const label = () => { $('lbSave').textContent = qtyVal() > 0 ? 'Save and log' : 'Save to My foods'; };
-      $('lbQty').addEventListener('input', label);
+      const preview = () => {
+        const q = qtyVal();
+        const m = Number.isNaN(q) ? null : safeMacros(food, q, unit);
+        $('lbPrev').textContent = m ? `${fmt.cal(m.kcal)} cal · ${fmt.g(m.protein)} P · ${fmt.g(m.carbs)} C · ${fmt.g(m.fat)} F${unit === 'serving' && m.grams ? ` · ${fmtQty(m.grams)} g` : ''}` : '';
+      };
+      preview();
+      $('lbQty').addEventListener('input', preview);
       if ($('lbUnit')) {
         $('lbUnit').addEventListener('click', (e) => {
-          const b = e.target.closest('button[data-u]');
-          if (!b) return;
-          unit = b.dataset.u;
-          $('lbUnit').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+          const btn = e.target.closest('button[data-u]');
+          if (!btn) return;
+          const q = qtyVal();
+          // keep the same amount when switching: 1 serving <-> 82 g
+          if (!Number.isNaN(q) && food.serving_g) {
+            if (unit === 'serving' && btn.dataset.u === 'g') $('lbQty').value = String(fmtQty(q * food.serving_g));
+            if (unit === 'g' && btn.dataset.u === 'serving') $('lbQty').value = String(fmtQty(q / food.serving_g));
+          }
+          unit = btn.dataset.u;
+          $('lbUnit').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === btn));
+          preview();
         });
       }
+      const keepFood = (name) => {
+        const candidate = { ...food, name, source: 'label', fdc_id: null };
+        return store.all('foods').find((f) => isSameFood(f, candidate)) || store.put('foods', {
+          id: crypto.randomUUID(), name, brand: food.brand ?? null, state: food.state || 'na', source: 'label', fdc_id: null,
+          basis: food.basis, kcal: food.kcal, protein: food.protein, carbs: food.carbs, fat: food.fat,
+          serving_g: food.serving_g ?? null, serving_label: food.serving_label ?? null, aliases: [], is_default_state: true,
+          use_count: 0, archived: false,
+        });
+      };
       $('lbCancel').onclick = () => close();
+      $('lbOnly').onclick = () => {
+        const name = $('lbName').value.trim();
+        if (!name) { $('lbHint').textContent = 'Give it a name.'; return; }
+        keepFood(name);
+        close();
+        toast('Saved to My foods (not logged)');
+        onDone();
+      };
       const save = $('lbSave');
-      save.onclick = () => busy(save, Promise.resolve().then(() => {
+      save.onclick = () => busy(save, Promise.resolve().then(async () => {
         const name = $('lbName').value.trim();
         const qty = qtyVal();
         if (!name) { $('lbHint').textContent = 'Give it a name.'; return; }
-        if (Number.isNaN(qty)) { $('lbHint').textContent = 'Enter an amount like 1 or 1.5, or leave it empty.'; return; }
-        const candidate = { ...food, name, source: 'label', fdc_id: null };
-        let row = store.all('foods').find((f) => isSameFood(f, candidate));
-        if (!row) {
-          row = store.put('foods', {
-            id: crypto.randomUUID(), name, brand: food.brand ?? null, state: food.state || 'na', source: 'label', fdc_id: null,
-            basis: food.basis, kcal: food.kcal, protein: food.protein, carbs: food.carbs, fat: food.fat,
-            serving_g: food.serving_g ?? null, serving_label: food.serving_label ?? null, aliases: [], is_default_state: true,
-            use_count: 0, archived: false,
-          });
-        }
+        if (Number.isNaN(qty)) { $('lbHint').textContent = 'Enter how much, like 1 serving or 82 g.'; return; }
+        const row = keepFood(name);
+        const d = draftFromSavedFood(row, { qty, unit });
+        d.src = 'label';
+        const { totals } = saveMeal({ day, drafts: [d], inputKind: 'label_photo', heard: null });
         close();
-        if (qty > 0) {
-          const d = draftFromSavedFood(row, { qty, unit });
-          d.src = 'label';
-          openConfirm({ day, heard: null, drafts: [d], inputKind: 'label_photo', onSaved: onDone });
-        } else {
-          toast('Saved to My foods');
-          onDone();
-        }
+        onDone();
+        await afterSave(day, totals);
       }));
     },
   });
@@ -452,9 +474,14 @@ export function open({ day } = {}) {
         if (!chip || working) return;
         const row = store.all('foods').find((f) => f.id === chip.dataset.food);
         if (!row) return;
+        // A saved food is already checked: the amount sheet logs it in one tap.
         openItemEditor({
-          title: 'How much?', draft: draftFromSavedFood(row, defaultAmount(row)), saveLabel: 'Continue', canSwap: false,
-          onSave: (d) => openConfirm({ day: target, heard: null, drafts: [d], inputKind: 'tap', onSaved: afterSaved }),
+          title: row.name, draft: draftFromSavedFood(row, defaultAmount(row)), saveLabel: 'Log it', canSwap: false,
+          onSave: async (d) => {
+            const { totals } = saveMeal({ day: target, drafts: [d], inputKind: 'tap', heard: null });
+            afterSaved();
+            await afterSave(target, totals);
+          },
         });
       });
     },

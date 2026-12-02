@@ -238,10 +238,9 @@ try {
   await sleep(350);
   ck('amount prefilled with the last amount (200)', await page.$eval('#fdQty', (i) => i.value === '200'));
   await shot('03-amount-sheet');
+  ck('amount sheet button says Log it', (await text('#fdEdSave')) === 'Log it');
   await click('#fdEdSave');
-  await confirmOpen();
-  ck('tap flow: MY FOODS tag, no AI call', (await text('.fd-items')).includes('MY FOODS') && api.calls.filter((x) => x.path === '/api/food/parse').length === 1);
-  await click('#fdSave');
+  ck('tap flow: logged in one tap, no Check sheet, no AI call', !(await page.$('#fdSave')) && api.calls.filter((x) => x.path === '/api/food/parse').length === 1);
   ck('"End your fast?" asked once', !!(await hasText('.confirm-text', 'End your fast?')));
   await clickText('.sheet .btn', 'End fast');
   ck('fast ended in the database', !!(await waitFor(async () => (await db(`select 1 from fasts where user_id='${uid}' and ended_at is not null`)).length === 1)));
@@ -341,10 +340,19 @@ try {
   ck('long side is at most 1568 px (2400x1200 -> 1568x784)', sof && Math.max(sof.w, sof.h) === 1568 && sof.w === 1568);
   ck('label sheet shows the printed numbers', (await text('.fd-lbnums')).includes('210 cal') && (await text('.fd-lbnums')).includes('4 servings per container'));
   await shot('05-label-sheet');
+  ck('label sheet: 1 serving filled in, live total, main button logs', (await page.$eval('#lbQty', (i) => i.value)) === '1' && (await text('#lbPrev')).includes('210 cal') && (await text('#lbSave')) === 'Log it');
   await setVal('#lbName', 'Protein bar');
   await click('#lbSave');
   const lab = await waitFor(async () => (await db(`select * from foods where user_id='${uid}' and source='label'`))[0]);
   ck('label food saved to My foods (editable name, per serving)', lab && lab.name === 'Protein bar' && lab.basis === 'serving' && near(lab.kcal, 210) && near(lab.protein, 20) && lab.brand === 'Acme');
+  ck('one tap on Log it logged 1 serving (210 cal) with no second sheet', !!(await waitFor(async () => { const r = await dbFood(`and name='Protein bar' and input_kind='label_photo'`); return r.length === 1 && near(r[0].kcal, 210) ? r : null; })));
+  await sleep(600);
+  // the side door: only save, no log
+  await sendPhoto('label');
+  await page.waitForSelector('#lbOnly', { timeout: 10000 });
+  await setVal('#lbName', 'Bar kept only');
+  await click('#lbOnly');
+  ck('"Only save it" keeps the food and logs nothing', !!(await waitFor(async () => (await db(`select * from foods where user_id='${uid}' and name='Bar kept only'`))[0])) && (await dbFood(`and name='Bar kept only'`)).length === 0);
   await sleep(600);
   // scale
   await sendPhoto('scale');
@@ -452,10 +460,8 @@ try {
   await clickText('.fd-chip', 'Banana');
   await page.waitForSelector('#fdQty');
   await sleep(350);
-  await click('#fdEdSave');
-  await confirmOpen();
   const bananaCount = (await dbFood(`and name='Banana'`)).length;
-  await click('#fdSave');
+  await click('#fdEdSave');
   ck('"Not synced" mark shows', !!(await waitFor(() => page.$eval('#syncMark', (el) => !el.hidden && /not synced/i.test(el.textContent)))));
   await sleep(800);
   ck('database unchanged while offline', (await dbFood(`and name='Banana'`)).length === bananaCount);
