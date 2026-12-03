@@ -17,7 +17,10 @@ export function perText(f) {
   if (f.basis === 'serving') return `per ${servingName} · ${fmt.cal(f.kcal)} cal · ${fmt.g(f.protein)} P · ${fmt.g(f.carbs)} C · ${fmt.g(f.fat)} F`;
   if (f.serving_g) {
     const k = Number(f.serving_g) / 100;
-    return `per ${servingName} · ${fmt.cal(f.kcal * k)} cal · ${fmt.g(f.protein * k)} P · ${fmt.g(f.carbs * k)} C · ${fmt.g(f.fat * k)} F`;
+    // Label foods: whole numbers, as printed. Plain USDA foods: one decimal under 10 g, so the serving times the
+    // amount adds up to the total shown (1 egg white = 3.6 P; 5 = 18 P).
+    const g = f.source === 'usda' ? fmt.g1 : fmt.g;
+    return `per ${servingName} · ${fmt.cal(f.kcal * k)} cal · ${g(f.protein * k)} P · ${g(f.carbs * k)} C · ${g(f.fat * k)} F`;
   }
   return `per 100 g · ${fmt.cal(f.kcal)} cal · ${fmt.g(f.protein)} P · ${fmt.g(f.carbs)} C · ${fmt.g(f.fat)} F`;
 }

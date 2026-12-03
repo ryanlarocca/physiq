@@ -9,6 +9,8 @@ const nf1 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFr
 export const fmt = {
   cal: (n) => nf0.format(Math.round(Number(n) || 0)),
   g: (n) => nf0.format(Math.round(Number(n) || 0)),
+  // One serving of a plain food: 3.6 P, not 4 (5 egg whites = 18 P, and 5 x "4" looked wrong).
+  g1: (n) => { const v = Number(n) || 0; return Math.abs(v) >= 10 ? nf0.format(Math.round(v)) : String(Math.round(v * 10) / 10); },
   lb: (n) => nf1.format(Number(n) || 0),
   time: (date) => new Date(date).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
 };
