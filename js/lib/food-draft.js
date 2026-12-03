@@ -99,3 +99,57 @@ export function tagOf(d) {
   if (!d.food) return null;
   return d.estimate ? 'ESTIMATE' : TAGS[d.src] || null;
 }
+
+// ---------- weighed foods win over plate guesses ----------
+// Ryan 2026-12-02: he weighed the chicken and a red potato raw, then sent a close-up of the asparagus on the plate.
+// The plate photo also caught the cooked chicken and the mash at the edge and added them as estimates: counted twice.
+// When a meal has a scale photo, a plate-photo guess for the same food is left out.
+
+// Cooking words, colours and states that don't change which food it is.
+const NOT_THE_FOOD = new Set(['raw', 'cooked', 'grilled', 'baked', 'roasted', 'boiled', 'steamed', 'mashed', 'fried', 'pan',
+  'seared', 'sauteed', 'sautéed', 'air', 'smashed', 'whipped', 'chopped', 'sliced', 'diced', 'shredded', 'plain', 'fresh',
+  'red', 'white', 'yellow', 'gold', 'golden', 'russet', 'skinless', 'boneless', 'and', 'with', 'of', 'the', 'a', 'some', 'leftover']);
+
+// Words that make it a different food when only one name has them.
+const OTHER_FOOD = new Set(['sweet', 'ground', 'egg']);
+
+function singular(w) {
+  if (w.endsWith('oes')) return w.slice(0, -2); // potatoes, tomatoes
+  if (w.endsWith('ies')) return w.slice(0, -3) + 'y';
+  if (w.endsWith('s') && !w.endsWith('ss') && !w.endsWith('us')) return w.slice(0, -1); // keeps asparagus, hummus
+  return w;
+}
+
+/** The words that say what the food is: "Mashed potatoes" -> ['potato'], "Chicken breast" -> ['chicken', 'breast']. */
+export function foodWords(name) {
+  return String(name ?? '').toLowerCase().replace(/[^a-zà-ÿ ]+/g, ' ').split(/\s+/).filter(Boolean)
+    .map(singular).filter((w) => !NOT_THE_FOOD.has(w));
+}
+
+/** Same food, however it was cooked: the last word (the kind of food) matches and one name's words all appear in the other. */
+export function sameFood(a, b) {
+  const x = foodWords(a);
+  const y = foodWords(b);
+  if (!x.length || !y.length) return false;
+  if (x[x.length - 1] !== y[y.length - 1]) return false; // chicken breast vs chicken thigh, potato vs sweet potato… no
+  const [short, long] = x.length <= y.length ? [x, y] : [y, x];
+  if (long.some((w) => !short.includes(w) && OTHER_FOOD.has(w))) return false; // potato vs sweet potato
+  return short.every((w) => long.includes(w));
+}
+
+/**
+ * Drops plate-photo guesses for foods that were also weighed in the same meal.
+ * `drafts` carry `fromPhoto: 'scale' | 'plate'`. Returns { drafts, dropped: [names] }.
+ */
+export function dropPlateDuplicates(drafts) {
+  const weighed = drafts.filter((d) => d.fromPhoto === 'scale');
+  if (!weighed.length) return { drafts, dropped: [] };
+  const dropped = [];
+  const kept = drafts.filter((d) => {
+    if (d.fromPhoto !== 'plate') return true;
+    const twin = weighed.find((w) => sameFood(w.origName || w.name, d.origName || d.name));
+    if (twin) { dropped.push(d.name); return false; }
+    return true;
+  });
+  return { drafts: kept, dropped };
+}

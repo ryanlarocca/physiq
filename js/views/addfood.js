@@ -6,7 +6,7 @@ import * as api from '../api.js';
 import { today, fmtDay, parseDay } from '../lib/dates.js';
 import { activeFast, endFast } from '../lib/fast.js';
 import { dayTotals, defaultAmount, sumMacros, unitsFor, withAlias, isSameFood, normPhrase, fmtQty, safeMacros } from '../lib/nutrition.js';
-import { draftFromItem, draftFromSavedFood, calc, logSource, tagOf } from '../lib/food-draft.js';
+import { draftFromItem, draftFromSavedFood, calc, logSource, tagOf, dropPlateDuplicates } from '../lib/food-draft.js';
 import { esc, fmt, sheet, toast, busy, confirmSheet } from '../ui.js';
 import { openItemEditor, perText } from './food-edit.js';
 import { createRecorder } from '../lib/recorder.js';
@@ -493,14 +493,19 @@ export function open({ day } = {}) {
             } else if ((r.kind === 'scale' || r.kind === 'plate') && Array.isArray(r.items) && r.items.length) {
               const plate = r.kind === 'plate';
               anyPlate = anyPlate || plate;
-              drafts.push(...r.items.map((it) => draftFromItem(plate ? { ...it, plate: true } : it, all)));
+              drafts.push(...r.items.map((it) => ({ ...draftFromItem(plate ? { ...it, plate: true } : it, all), fromPhoto: r.kind })));
               if (r.heard) heard.push(r.heard);
             } else if (r.kind !== 'error') unread += 1;
           }
+          // A food he weighed is not counted again because it also shows at the edge of a plate photo (12-2).
+          const { drafts: kept, dropped } = dropPlateDuplicates(drafts);
+          drafts.length = 0;
+          drafts.push(...kept);
           if (!drafts.length) { note('I could not tell what that photo shows. Try a closer shot, or type what you ate.', true); return; }
           const kind = anyPlate ? 'plate_photo' : results.some((r) => r.kind === 'scale') ? 'scale_photo' : 'label_photo';
           openConfirm({ day: target, heard: heard.join(' · ') || null, drafts, inputKind: kind, onSaved: afterSaved });
           if (unread) toast(`${unread} photo${unread === 1 ? '' : 's'} could not be read and ${unread === 1 ? 'was' : 'were'} left out`);
+          else if (dropped.length) toast(`Left out ${dropped.join(', ').toLowerCase()}: already weighed`);
         }, files.length > 1 ? `Looking at ${files.length} photos…` : 'Looking at your photo…');
       };
 
