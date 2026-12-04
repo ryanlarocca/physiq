@@ -162,8 +162,10 @@ try {
   const last = series.at(-1);
   t = await text(page);
   ck('no NaN / undefined in the page text', !BAD.test(t));
-  ck('chart drew: dots, trend line, 30-day line, band', (await page.$$('#pgChart .ch-dot')).length === weights.length
-    && (await page.$$('#pgChart .ch-trend')).length === 1 && (await page.$$('#pgChart .ch-trend30')).length === 1 && (await page.$$('#pgChart .ch-band')).length === 1);
+  ck('chart drew: dots, trend line, 30-day line', (await page.$$('#pgChart .ch-dot')).length === weights.length
+    && (await page.$$('#pgChart .ch-trend')).length === 1 && (await page.$$('#pgChart .ch-trend30')).length === 1);
+  // 12-4 (v1 0d34c6b): the target is below every weigh-in here, so the chart zooms to the weights and the band is off-chart
+  ck('chart zooms to the weigh-ins, not the target', (await page.$$('#pgChart .ch-band')).length === 0);
   ck('tabs are 2W / 1M / All (data spans 43 days)', JSON.stringify(await page.$$eval('.pg-tabs button', (b) => b.map((x) => x.textContent))) === JSON.stringify(['2W', '1M', 'All']));
   const all = T.cropSeries(series, T.rangeStart('All', FAKE_TODAY, series[0].day));
   const expectAll = [lb(last.weight), lb(last.trend), signed(T.rangeChange(all)), signed(T.perWeek(all))];

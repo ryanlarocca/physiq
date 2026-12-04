@@ -68,6 +68,7 @@ export function openItemEditor({ title = 'Change', draft, saveLabel = 'Done', ca
         const v = Number(el.value.trim().replace(',', '.'));
         d.qty = Number.isFinite(v) && el.value.trim() !== '' ? v : NaN;
         d.approx = false; // he typed the amount himself
+        d.needsAmount = false;
       };
       const preview = () => {
         const el = body.querySelector('#fdPrev');

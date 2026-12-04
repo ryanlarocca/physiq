@@ -7,6 +7,16 @@ import { getToken, refresh } from './auth.js';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
 const RECONCILE_EVERY_MS = 5 * 60 * 1000;
+// A request that hangs (phone locked mid-request, one bar of signal) used to block every later sync until the app was
+// closed (v1 fixed this with an 8 s limit; v2 lost it, found 12-4). Give up after 10 s and let the 30 s retry take over.
+const REQUEST_TIMEOUT_MS = 10 * 1000;
+// iPhone storage can wedge and never answer. Opening the app must not wait on it forever (v1 painted instantly).
+const STORAGE_TIMEOUT_MS = 3 * 1000;
+const STUCK = Symbol('storage-stuck');
+const within = (p, ms, fallback) => {
+  let t;
+  return Promise.race([p, new Promise((resolve) => { t = setTimeout(() => resolve(fallback), ms); })]).finally(() => clearTimeout(t));
+};
 const RETRY_EVERY_MS = 30 * 1000;
 const WINDOW_DAYS = 400;
 const PAGE = 1000;
@@ -43,6 +53,7 @@ export function createStore(deps) {
   } = deps;
 
   let userId = null;
+  let noPersist = false; // the phone copy could not be read at start: work from the server and leave the copy untouched
   let data = {};
   let outbox = [];
   let dead = 0;
@@ -82,7 +93,8 @@ export function createStore(deps) {
 
   // ---------- phone copy ----------
   function write(key, value) {
-    persistChain = persistChain.then(() => storage.set(PREFIX + key, JSON.stringify(value))).catch(() => {});
+    if (noPersist) return persistChain;
+    persistChain = persistChain.then(() => within(storage.set(PREFIX + key, JSON.stringify(value)), STORAGE_TIMEOUT_MS)).catch(() => {});
     return persistChain;
   }
   function persistOutbox() {
@@ -103,7 +115,8 @@ export function createStore(deps) {
   }
   const read = async (key) => {
     try {
-      const raw = await storage.get(PREFIX + key);
+      const raw = await within(storage.get(PREFIX + key), STORAGE_TIMEOUT_MS, STUCK);
+      if (raw === STUCK) return STUCK;
       return raw ? JSON.parse(raw) : null;
     } catch {
       return null;
@@ -179,10 +192,19 @@ export function createStore(deps) {
 
   // ---------- network ----------
   async function request(path, init = {}) {
-    const send = async (token) => doFetch(`${url}/rest/v1/${path}`, {
-      ...init,
-      headers: { apikey: anonKey, Authorization: `Bearer ${token || anonKey}`, 'Content-Type': 'application/json', ...(init.headers || {}) },
-    });
+    const send = async (token) => {
+      const ac = typeof AbortController === 'function' ? new AbortController() : null;
+      const t = ac && setTimeout(() => ac.abort(), REQUEST_TIMEOUT_MS);
+      try {
+        return await doFetch(`${url}/rest/v1/${path}`, {
+          ...init,
+          ...(ac ? { signal: ac.signal } : {}),
+          headers: { apikey: anonKey, Authorization: `Bearer ${token || anonKey}`, 'Content-Type': 'application/json', ...(init.headers || {}) },
+        });
+      } finally {
+        if (t) clearTimeout(t);
+      }
+    };
     let res = await send(await getToken());
     if (res.status === 401) {
       const fresh = await refreshToken();
@@ -343,16 +365,33 @@ export function createStore(deps) {
   // ---------- public ----------
   async function init(user) {
     userId = user.id;
+    noPersist = false;
     const meta = await read('meta');
     data = emptyData();
     outbox = [];
     lastReconcile = 0;
-    if (meta && meta.userId === userId) {
+    let stuck = meta === STUCK;
+    if (!stuck && meta && meta.userId === userId) {
       for (const t of Object.keys(TABLES)) {
         const rows = await read(`cache:${t}`);
+        if (rows === STUCK) { stuck = true; break; }
         if (Array.isArray(rows)) data[t] = rows;
       }
-      outbox = (await read('outbox')) || [];
+      const box = stuck ? null : await read('outbox');
+      if (box === STUCK) stuck = true;
+      outbox = Array.isArray(box) ? box : [];
+    }
+    if (stuck) {
+      // Paint now from the server. The phone copy (and anything still waiting in it) is left as is for the next open.
+      noPersist = true;
+      data = emptyData();
+      outbox = [];
+      emitChange(Object.keys(TABLES));
+      emitSync();
+      reconcile();
+      return;
+    }
+    if (meta && meta.userId === userId) {
       for (const op of outbox) { // replay: harmless if the cache already holds them
         if (op.kind === 'put') applyPut(op.table, op.row); else applyRemove(op.table, op.key);
       }

@@ -325,3 +325,46 @@ test('reset wipes the phone copy', async () => {
   assert.equal(store.all('weights').length, 0);
   assert.equal([...storage.m.keys()].filter((k) => k.includes('cache') || k.includes('outbox')).length, 0);
 });
+
+test('a request that hangs is given up after 10 s, so later syncs still go out (12-4, v1 fix lost in v2)', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const server = fakeServer();
+  const real = server.fetch;
+  let hang = true;
+  server.fetch = (url, init) => (hang
+    ? new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))))
+    : real(url, init));
+  const { store } = setup({ server });
+  await store.init(user);
+  store.put('weights', { date: '2026-12-04', weight: 199.4 });
+  const first = store.syncNow();
+  await Promise.resolve();
+  t.mock.timers.tick(10_000);
+  assert.equal(await first, false);
+  assert.equal(store.pending(), 1);
+  hang = false;
+  assert.equal(await store.syncNow(), true);
+  assert.equal(store.pending(), 0);
+  assert.equal(server.rows('weight_entries')[0].weight, 199.4);
+  store.stop();
+});
+
+test('phone storage that never answers: the app opens from the server and leaves the saved copy alone', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const server = fakeServer();
+  server.rows('weight_entries').push({ id: 'w1', user_id: 'u1', date: '2026-12-03', weight: 198.8, updated_at: '2026-12-03T15:00:00Z' });
+  const sets = [];
+  const storage = { get: () => new Promise(() => {}), set: async (k) => { sets.push(k); }, del: async () => {} };
+  const { store } = setup({ server, storage });
+  const opening = store.init(user);
+  await Promise.resolve();
+  t.mock.timers.tick(3_000);
+  await opening;
+  await store.reconcile();
+  assert.equal(store.all('weights').length, 1);
+  store.put('weights', { date: '2026-12-04', weight: 199.4 });
+  await store.syncNow();
+  assert.equal(server.rows('weight_entries').length, 2);
+  assert.deepEqual(sets, []);
+  store.stop();
+});

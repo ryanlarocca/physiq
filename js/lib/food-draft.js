@@ -16,7 +16,9 @@ function fitAmount(d, grams) {
   if (units.includes(d.unit)) return;
   if (d.unit === 'serving') { // food can only be weighed
     d.unit = 'g';
-    d.qty = Number(grams) > 0 ? Number(grams) : d.qty;
+    // Weight unknown: never guess "1 g" (12-4: wine and peanut butter logged at 1 g). Leave it empty and ask.
+    if (Number(grams) > 0) d.qty = Number(grams);
+    else { d.qty = 0; d.needsAmount = true; d.approx = false; }
   } else if (d.food.serving_g && Number(grams) > 0) { // food can only be counted
     d.unit = 'serving';
     d.qty = Number(grams) / Number(d.food.serving_g);

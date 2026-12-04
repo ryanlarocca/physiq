@@ -118,6 +118,7 @@ function openConfirm({ day, heard, drafts, inputKind, onSaved }) {
               else if (c.unit === 'g' && d.food && d.food.serving_g) { next.unit = 'serving'; next.qty = Math.round((c.qty / d.food.serving_g) * 100) / 100; }
               else if (c.unit === 'serving' && d.food && d.food.serving_g) { next.unit = 'g'; next.qty = c.qty * d.food.serving_g; }
             }
+            if (next.qty > 0) next.needsAmount = false;
             list[c.index] = next;
           }
           const all = store.all('foods');
@@ -159,14 +160,14 @@ function openConfirm({ day, heard, drafts, inputKind, onSaved }) {
           const m = resolved[i];
           const tag = tagOf(d);
           const grams = d.unit === 'serving' && m && m.grams != null ? ` · ${fmtQty(m.grams)} g` : '';
-          const amount = d.unit === 'serving'
+          const amount = d.needsAmount ? '<b class="fd-ask">How much?</b>' : d.unit === 'serving'
             ? `${fmtQty(d.qty)} serving${Number(d.qty) === 1 ? '' : 's'}${d.food && d.food.serving_label ? ` (${esc(d.food.serving_label)})` : ''}`
             : `${d.approx ? '≈ ' : ''}${fmtQty(d.qty)} g`;
           const state = d.food && (d.state === 'raw' || d.state === 'cooked') ? ` · ${d.state}${d.assumed ? ' (assumed)' : ''}` : '';
           return `<div class="fd-item row" data-i="${i}">
             <div><div class="fd-iname">${esc(d.name)}${tag ? `<span class="fd-tag fd-tag-${esc(tag.toLowerCase().replace(' ', '-'))}">${esc(tag)}</span>` : '<span class="fd-tag fd-tag-none">NO MATCH</span>'}</div>
               <div class="fd-iwhat">${m ? `${amount}${grams}${state}${d.src === 'estimate' ? ` · best guess${d.food && d.food.brand && /pollo|chipotle|mcdonald|taco|burger|grill|kitchen|cafe|restaurant|subway|wendy|panda|chick|wingstop|in-n-out|five guys|jack/i.test(d.food.brand) ? '' : ', snap the label to make it exact'}` : ''}` : esc(amount)} · <button type="button" class="fd-edit" data-change="${i}">${m ? 'change' : 'find it'}</button></div></div>
-            <div class="fd-k">${m ? `${fmt.cal(m.kcal)} cal<small>${fmt.g(m.protein)} P · ${fmt.g(m.carbs)} C · ${fmt.g(m.fat)} F</small>` : '<small>—</small>'}</div></div>`;
+            <div class="fd-k">${m && !d.needsAmount ? `${fmt.cal(m.kcal)} cal<small>${fmt.g(m.protein)} P · ${fmt.g(m.carbs)} C · ${fmt.g(m.fat)} F</small>` : '<small>—</small>'}</div></div>`;
         }).join('');
         main.innerHTML = `${day === today() ? '' : `<p class="fd-sub">Adding to ${esc(fmtDay(day, 'short'))}</p>`}
           ${heard ? `<p class="fd-heard">Heard: <b>“${esc(heard)}”</b></p>` : ''}
@@ -196,6 +197,8 @@ function openConfirm({ day, heard, drafts, inputKind, onSaved }) {
         if (!save || saving) return;
         if (!list.length) { toast('Nothing to save. Cancel, or say what you had.'); return; }
         if (list.some((d) => !calc(d))) { toast('Find or remove the item with no match first'); return; }
+        const ask = list.find((d) => d.needsAmount);
+        if (ask) { toast(`How much ${ask.name.toLowerCase()}? Tap change.`); return; }
         saving = true;
         await busy(save, Promise.resolve().then(async () => {
           try {

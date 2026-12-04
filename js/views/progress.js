@@ -85,7 +85,7 @@ function weightCard(s, day, width) {
     const [x0, x1] = T.xDomain(T.dayNum(startDay), T.dayNum(day));
     const vals = [];
     for (const p of pts) { vals.push(p.weight); if (hasTrend) vals.push(p.trend); if (p.trend30 != null) vals.push(p.trend30); }
-    if (band) vals.push(band.lo, band.hi);
+    // the target band stays OUT of the y-range (v1 0d34c6b): the chart zooms to his weigh-ins; an off-range band is clipped
     const lo = Math.min(...vals); const hi = Math.max(...vals);
     const pad = Math.max((hi - lo) * 0.06, 0.3);
     const dom = niceDomain(lo - pad, hi + pad, 4);
