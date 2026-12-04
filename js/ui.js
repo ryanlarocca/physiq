@@ -1,5 +1,6 @@
 // Shared UI helpers: sheets, toast, escaping, number/time formatters, busy buttons.
 // Safe to import in Node (nothing touches the DOM until a function is called).
+import { report } from './lib/report.js';
 
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ESC[c]);
@@ -29,18 +30,27 @@ export async function busy(button, promise) {
 let openSheets = 0;
 let vvBound = false;
 
+// 12-4 (Ryan, mid-workout): after the iPhone's picker wheel or keyboard, the page can stay shifted against what is on
+// screen. The old math (keyboard height from innerHeight) then put the sheet off-screen: a dark band, no sheet, no
+// menu, nothing tappable. Now every open sheet is pinned to the visible area itself (visualViewport), re-read on
+// every open and every viewport change, so it can only ever sit where he can see it.
+const layers = new Set();
+function fitLayer(layer) {
+  const vv = window.visualViewport;
+  if (!vv) return;
+  Object.assign(layer.style, {
+    top: `${vv.offsetTop}px`, left: `${vv.offsetLeft}px`, width: `${vv.width}px`, height: `${vv.height}px`,
+    right: 'auto', bottom: 'auto',
+  });
+}
 function bindViewport() {
   if (vvBound || !window.visualViewport) return;
   vvBound = true;
   const vv = window.visualViewport;
-  const set = () => {
-    const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
-    document.documentElement.style.setProperty('--kb', `${kb}px`);
-    document.documentElement.style.setProperty('--vvh', `${vv.height}px`);
-  };
-  vv.addEventListener('resize', set);
-  vv.addEventListener('scroll', set);
-  set();
+  const fitAll = () => { for (const l of layers) fitLayer(l); };
+  vv.addEventListener('resize', fitAll);
+  vv.addEventListener('scroll', fitAll);
+  window.addEventListener('orientationchange', () => setTimeout(fitAll, 300));
 }
 
 /** Bottom sheet. render(bodyEl, close) fills it. Returns { close, body, el }. */
@@ -55,6 +65,8 @@ export function sheet({ title, render, onClose } = {}) {
       <div class="sheet-body"></div>
     </div>`;
   document.body.appendChild(layer);
+  layers.add(layer);
+  fitLayer(layer);
   document.body.classList.add('noscroll');
   openSheets += 1;
   layer.style.zIndex = String(100 + openSheets);
@@ -65,6 +77,7 @@ export function sheet({ title, render, onClose } = {}) {
     closed = true;
     document.removeEventListener('keydown', onKey);
     layer.classList.remove('in');
+    layers.delete(layer);
     openSheets -= 1;
     if (openSheets <= 0) { openSheets = 0; document.body.classList.remove('noscroll'); }
     setTimeout(() => layer.remove(), 220);
@@ -74,8 +87,24 @@ export function sheet({ title, render, onClose } = {}) {
   document.addEventListener('keydown', onKey);
   layer.querySelector('.dim').addEventListener('click', () => close());
   layer.querySelector('.grab').addEventListener('click', () => close());
-  render(body, close);
-  requestAnimationFrame(() => layer.classList.add('in'));
+  try {
+    render(body, close);
+  } catch (err) {
+    // A sheet that fails to draw must never leave an invisible layer over the app.
+    report(err, 'sheet:' + (title || 'untitled'));
+    closed = true;
+    document.removeEventListener('keydown', onKey);
+    layers.delete(layer);
+    layer.remove();
+    openSheets = Math.max(0, openSheets - 1);
+    if (!openSheets) document.body.classList.remove('noscroll');
+    toast('That did not open. The details went to Claude.');
+    return { close: () => {}, body, el: layer };
+  }
+  requestAnimationFrame(() => {
+    layer.classList.add('in');
+    fitLayer(layer); // the toolbars may have moved as scrolling locked
+  });
   return { close, body, el: layer };
 }
 

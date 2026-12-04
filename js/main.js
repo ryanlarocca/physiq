@@ -2,6 +2,7 @@
 import * as auth from './auth.js';
 import { store } from './store.js';
 import { today } from './lib/dates.js';
+import { watchErrors, setVersion } from './lib/report.js';
 import * as todayView from './views/today.js';
 import * as foodView from './views/food.js';
 import * as gymView from './views/gym.js';
@@ -105,7 +106,10 @@ function wire() {
 }
 
 async function boot() {
+  watchErrors();
   if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', (e) => { if (e.data && e.data.type === 'version') setVersion(e.data.version); });
+    if (navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage('version');
     // A new version takes over in the background (skipWaiting); reload once so the page runs the new files
     // instead of the old ones it started with. Skipped on the very first install (no previous controller).
     const hadController = !!navigator.serviceWorker.controller;
