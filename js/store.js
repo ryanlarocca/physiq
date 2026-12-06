@@ -125,6 +125,13 @@ export function createStore(deps) {
 
   // ---------- local rows ----------
   const keyOf = (table, row) => row[TABLES[table].key];
+  /** One row per key (the last one wins): a saved copy that holds a row twice must never paint it twice. */
+  function uniqueByKey(table, rows) {
+    const k = TABLES[table].key;
+    const seen = new Map();
+    for (const r of rows) if (r && r[k] != null) seen.set(r[k], r);
+    return seen.size === rows.length ? rows : [...seen.values()];
+  }
   function applyPut(table, row) {
     const k = TABLES[table].key;
     const list = data[table];
@@ -340,7 +347,11 @@ export function createStore(deps) {
         let next = remote;
         if (cfg.win) {
           const from = addDays(toDay(new Date(now())), -WINDOW_DAYS);
-          next = remote.concat(data[table].filter((r) => r[cfg.key] < from));
+          // Rows older than the window are not fetched: keep the phone's copy of those. Compare the DATE column.
+          // (Until 12-6 this compared the row key, and for food and gym rows the key is the id: every row whose id
+          // sorts before the date, about one in eight, was kept next to its fresh copy, so it showed and counted
+          // twice after a refresh, and deleting the "extra" one deleted the real row.)
+          next = remote.concat(data[table].filter((r) => r[cfg.win] < from));
         }
         if (stable(next, table) !== stable(data[table], table)) {
           data[table] = next;
@@ -375,7 +386,7 @@ export function createStore(deps) {
       for (const t of Object.keys(TABLES)) {
         const rows = await read(`cache:${t}`);
         if (rows === STUCK) { stuck = true; break; }
-        if (Array.isArray(rows)) data[t] = rows;
+        if (Array.isArray(rows)) data[t] = uniqueByKey(t, rows);
       }
       const box = stuck ? null : await read('outbox');
       if (box === STUCK) stuck = true;

@@ -251,6 +251,23 @@ try {
   ck('saving after the switch leaves the food as it was (54.3 cal / 100 g, not 25)', near(after.kcal, 54.35, 0.01) && near(after.protein, 10.87, 0.01) && near(after.serving_g, 46), after);
   await closeAllSheets();
 
+  console.log('[9] A refresh from the server does not double a row (ids that start with 0 or 1)');
+  await db(`insert into food_log(id,user_id,day,logged_at,meal_id,name,state,qty,unit,grams,kcal,protein,carbs,fat,source,input_kind) values
+    ('0fc9e918-0000-4000-8000-000000000001','${uid}','${TODAY}',now(),gen_random_uuid(),'Zero-id toast','na',1,'serving',30,111,3,20,1,'manual','manual'),
+    ('1c360ccc-0000-4000-8000-000000000002','${uid}','${TODAY}',now(),gen_random_uuid(),'One-id jam','na',1,'serving',20,50,0,13,0,'manual','manual');`);
+  for (let i = 0; i < 3; i++) { await page.evaluate(async () => (await import('./js/store.js')).store.reconcile()); await sleep(300); }
+  const sum = Math.round((await db(`select coalesce(sum(kcal),0) s from food_log where user_id='${uid}' and day='${TODAY}'`))[0].s);
+  const shown = Number((await text('#view-food .fd-cal')).replace(/of.*$/, '').replace(/[^0-9]/g, ''));
+  const local = await page.evaluate(async () => (await import('./js/store.js')).store.all('food_log').filter((r) => r.name === 'Zero-id toast' || r.name === 'One-id jam').length);
+  ck(`after three refreshes the panel equals the sum of the entries (${sum} cal)`, shown === sum, shown);
+  ck('each of the two rows is on the phone once', local === 2, local);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await clickText('.fd-meal', 'Zero-id toast');
+  await page.waitForSelector('[data-del]');
+  await sleep(300);
+  ck('its meal sheet lists it once', (await page.$$('.sheet-layer:last-child [data-del]')).length === 1, (await page.$$('.sheet-layer:last-child [data-del]')).length);
+  await closeAllSheets();
+
   const real = errors.filter((e) => !/favicon|net::ERR|Failed to load resource/i.test(e));
   if (real.length) console.log('    page errors:', real);
   ck('no page errors', real.length === 0);

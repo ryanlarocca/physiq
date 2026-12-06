@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  macrosFor, amountText, amountInput, typedAmount, flipAmount, rowFitsFood, findLabelTwin, labelOnto, MAX_AMOUNT,
+  macrosFor, amountText, amountInput, typedAmount, flipAmount, rowFitsFood, findLabelTwin, labelOnto, sameLabelProduct, MAX_AMOUNT,
 } from '../js/lib/nutrition.js';
 import { draftFromItem, dropPlateDuplicates, applyPick } from '../js/lib/food-draft.js';
 
@@ -139,4 +139,64 @@ test('a best guess swapped for a database food is no longer an estimate; a plate
   assert.equal(swapped.qty, 28);
   const plate = draftFromItem({ name: 'chips', state: 'na', qty: 40, unit: 'g', grams: 40, estimate: true, plate: true, match: { kind: 'usda', food: usda } }, [], id);
   assert.equal(applyPick(plate, { food: { ...usda, fdc_id: 2 }, foodId: null, src: 'usda' }).estimate, true);
+});
+
+test('the same label read under another name is the same saved food (no second copy, no rewrite of a plain food)', () => {
+  const honey = { id: 'f-h', name: 'Honey peanut butter', brand: null, state: 'na', source: 'label', fdc_id: null, basis: '100g', kcal: 625, protein: 21.875, carbs: 18.75, fat: 50, serving_g: 32, serving_label: '2 Tbsp (32g)', archived: false };
+  const read = { ...honey, id: undefined, name: 'Peanut butter', brand: 'Skippy' };
+  assert.equal(sameLabelProduct([honey], read).id, 'f-h');
+  assert.equal(sameLabelProduct([honey], { ...read, kcal: 600 }), null);
+  assert.equal(sameLabelProduct([{ ...honey, archived: true }], read), null);
+  assert.equal(sameLabelProduct([{ ...honey, brand: 'Jif' }], read), null);
+});
+
+// ---------- store: a refresh from the server must not double food rows ----------
+import { createStore } from '../js/store.js';
+
+function miniServer(tables) {
+  const fetch = async (url, init = {}) => {
+    const u = new URL(url);
+    const table = u.pathname.split('/').pop();
+    const res = (status, body) => ({ status, ok: status < 300, json: async () => body });
+    if ((init.method || 'GET') !== 'GET') return res(201, null);
+    const offset = Number(u.searchParams.get('offset'));
+    return res(200, (tables[table] || []).slice(offset, offset + Number(u.searchParams.get('limit'))));
+  };
+  return { fetch };
+}
+
+test('refresh from the server: a food row whose id starts with 0 or 1 is not counted twice, and a deleted one goes away', async () => {
+  const mem = new Map();
+  const storage = { get: async (k) => mem.get(k) ?? null, set: async (k, v) => { mem.set(k, v); }, del: async (k) => { mem.delete(k); } };
+  const row = (id) => ({ id, user_id: 'u1', day: '2026-12-05', logged_at: '2026-12-05T20:00:00+00:00', meal_id: `m-${id}`, name: 'Egg whites', qty: 100, unit: 'g', grams: 100, kcal: 54, protein: 11, carbs: 0, fat: 0 });
+  // real ids from his log: one starts with "0", one with "1", one with "b"
+  const tables = { food_log: [row('0fc9e918-aaaa-4aaa-8aaa-aaaaaaaaaaaa'), row('1c360ccc-aaaa-4aaa-8aaa-aaaaaaaaaaaa'), row('bf402d80-aaaa-4aaa-8aaa-aaaaaaaaaaaa')] };
+  const clock = { t: Date.UTC(2026, 11, 6, 20, 0, 0) };
+  const store = createStore({ fetch: miniServer(tables).fetch, storage, getToken: async () => 't', refreshToken: async () => 't', url: 'https://x.test', anonKey: 'anon', now: () => clock.t });
+  await store.init({ id: 'u1' });
+  await store.reconcile();
+  assert.equal(store.all('food_log').length, 3);
+  clock.t += 6 * 60 * 1000;
+  await store.reconcile(); // the same three rows come back
+  assert.equal(store.all('food_log').length, 3, 'rows were added a second time');
+  const kcal = store.all('food_log').reduce((t, r) => t + r.kcal, 0);
+  assert.equal(kcal, 162);
+  // deleted elsewhere (another device, a fix in the database): it must leave the phone too
+  tables.food_log = tables.food_log.filter((r) => !r.id.startsWith('0'));
+  clock.t += 6 * 60 * 1000;
+  await store.reconcile();
+  assert.deepEqual(store.all('food_log').map((r) => r.id[0]).sort(), ['1', 'b']);
+  store.stop();
+});
+
+test('a phone copy that already holds a row twice paints it once', async () => {
+  const mem = new Map();
+  const storage = { get: async (k) => mem.get(k) ?? null, set: async (k, v) => { mem.set(k, v); }, del: async (k) => { mem.delete(k); } };
+  const r = { id: '0fc9e918', user_id: 'u1', day: '2026-12-05', kcal: 54 };
+  mem.set('physiq:v2:meta', JSON.stringify({ userId: 'u1', lastReconcile: Date.UTC(2026, 11, 6, 20, 0, 0) }));
+  mem.set('physiq:v2:cache:food_log', JSON.stringify([r, { ...r }, { ...r, id: 'bf402d80' }]));
+  const store = createStore({ fetch: async () => { throw new TypeError('offline'); }, storage, getToken: async () => 't', refreshToken: async () => 't', url: 'https://x.test', anonKey: 'anon', now: () => Date.UTC(2026, 11, 6, 20, 1, 0) });
+  await store.init({ id: 'u1' });
+  assert.equal(store.all('food_log').length, 2);
+  store.stop();
 });
