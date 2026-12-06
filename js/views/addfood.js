@@ -5,7 +5,7 @@ import { store } from '../store.js';
 import * as api from '../api.js';
 import { today, fmtDay, parseDay } from '../lib/dates.js';
 import { activeFast, endFast } from '../lib/fast.js';
-import { dayTotals, defaultAmount, sumMacros, unitsFor, withAlias, isSameFood, normPhrase, fmtQty, safeMacros, findLabelTwin, labelOnto, amountInput, typedAmount, amountProblem, flipAmount } from '../lib/nutrition.js';
+import { dayTotals, defaultAmount, sumMacros, unitsFor, withAlias, isSameFood, normPhrase, fmtQty, safeMacros, findLabelTwin, labelOnto, sameLabelProduct, amountInput, typedAmount, amountProblem, flipAmount } from '../lib/nutrition.js';
 import { draftFromItem, draftFromSavedFood, calc, logSource, tagOf, dropPlateDuplicates } from '../lib/food-draft.js';
 import { esc, fmt, sheet, toast, busy, confirmSheet } from '../ui.js';
 import { openItemEditor, perText } from './food-edit.js';
@@ -36,7 +36,8 @@ export function ensureFood(d, { used = false, iso = new Date().toISOString() } =
   if (!row && d.food) row = foods.find((f) => isSameFood(f, d.food)) || null;
   // A label read from a photo: the saved food of the same name becomes this product (the label wins, 12-6).
   if (!row && d.src === 'label' && d.food) {
-    const twin = labelTwinOf(d);
+    row = sameLabelProduct(foods, d.food); // the same product, saved under another name
+    const twin = row ? null : labelTwinOf(d);
     if (twin) row = labelOnto(twin, d.food);
   }
   const base = row || {
@@ -59,7 +60,7 @@ export function ensureFood(d, { used = false, iso = new Date().toISOString() } =
 export function labelTwinOf(d) {
   if (d.src !== 'label' || !d.food || d.foodId) return null;
   const foods = store.all('foods');
-  if (foods.some((f) => isSameFood(f, d.food))) return null; // already saved exactly like this
+  if (foods.some((f) => isSameFood(f, d.food)) || sameLabelProduct(foods, d.food)) return null; // already saved as this product
   return findLabelTwin(foods, d.food, d.replaceId);
 }
 
@@ -247,8 +248,9 @@ function openLabelSheet({ food, perContainer, twinId, day, onDone }) {
       // He already has this food saved under his own name (from the plain food list, or an older label): the label
       // wins. That saved food becomes this product, and keeps his name for it unless he types another.
       const all = store.all('foods');
-      const twin = all.some((f) => isSameFood(f, { ...food, source: 'label', fdc_id: null })) ? null : findLabelTwin(all, food, twinId);
-      body.innerHTML = `<div class="field-row"><label for="lbName">Name</label><input id="lbName" class="field" autocomplete="off" value="${esc((twin ? twin.name : food.name) || '')}"></div>
+      const have = all.find((f) => isSameFood(f, { ...food, source: 'label', fdc_id: null })) || sameLabelProduct(all, food);
+      const twin = have ? null : findLabelTwin(all, food, twinId);
+      body.innerHTML = `<div class="field-row"><label for="lbName">Name</label><input id="lbName" class="field" autocomplete="off" value="${esc((twin || have || food).name || '')}"></div>
         ${twin ? `<p class="hint" id="lbTwin">This updates your saved ${esc(String(twin.name).toLowerCase())} to the numbers and serving on this label. Meals already logged stay as they are.</p>` : ''}
         <div class="fd-lbnums"><div class="lbl">Printed on the label</div><b>${esc(perText(food))}</b>
           ${perContainer ? `<div class="sub">${esc(fmtQty(perContainer))} servings per container</div>` : ''}</div>
@@ -290,8 +292,8 @@ function openLabelSheet({ food, perContainer, twinId, day, onDone }) {
       const keepFood = (name) => {
         const candidate = { ...food, name, source: 'label', fdc_id: null };
         const foods = store.all('foods');
-        const same = foods.find((f) => isSameFood(f, candidate));
-        if (same) return same;
+        const same = foods.find((f) => isSameFood(f, candidate)) || sameLabelProduct(foods, food);
+        if (same) return same.name === name ? same : store.put('foods', { ...same, name, aliases: withAlias(same.aliases, same.name, name) });
         const now = twin ? foods.find((f) => f.id === twin.id && !f.archived) : null;
         if (now) return store.put('foods', labelOnto(now, food, name));
         return store.put('foods', {

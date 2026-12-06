@@ -232,6 +232,17 @@ function brandFits(a, b) {
 }
 
 /**
+ * The saved label food that is this very product under another name: same printed numbers, same serving, brand
+ * not in conflict. (12-4: the honey peanut butter jar was read as "Peanut butter" one day and "Honey peanut butter"
+ * another; "Lucerne" / "Lucerne Dairy Farms" cheese was saved twice.)
+ */
+export function sameLabelProduct(foods, food) {
+  return foods.find((f) => !f.archived && f.source === 'label' && f.basis === food.basis && brandFits(f.brand, food.brand)
+    && Number(f.serving_g) > 0 && Math.abs(Number(f.serving_g) - Number(food.serving_g)) < 0.01
+    && ['kcal', 'protein', 'carbs', 'fat'].every((k) => Math.abs(Number(f[k]) - Number(food[k])) < 0.01)) || null;
+}
+
+/**
  * The saved food a label belongs to, or null. `hintId` is the saved food the server matched the label's name to;
  * without it, a saved food whose name (or an alias) is the same words. Never an archived food or another brand.
  */
