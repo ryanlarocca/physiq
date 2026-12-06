@@ -5,7 +5,7 @@ import { store } from '../store.js';
 import * as api from '../api.js';
 import { today, fmtDay, parseDay } from '../lib/dates.js';
 import { activeFast, endFast } from '../lib/fast.js';
-import { dayTotals, defaultAmount, sumMacros, unitsFor, withAlias, isSameFood, normPhrase, fmtQty, safeMacros } from '../lib/nutrition.js';
+import { dayTotals, defaultAmount, sumMacros, unitsFor, withAlias, isSameFood, normPhrase, fmtQty, safeMacros, findLabelTwin, labelOnto, amountInput, typedAmount, amountProblem, flipAmount } from '../lib/nutrition.js';
 import { draftFromItem, draftFromSavedFood, calc, logSource, tagOf, dropPlateDuplicates } from '../lib/food-draft.js';
 import { esc, fmt, sheet, toast, busy, confirmSheet } from '../ui.js';
 import { openItemEditor, perText } from './food-edit.js';
@@ -34,6 +34,11 @@ export function ensureFood(d, { used = false, iso = new Date().toISOString() } =
   const foods = store.all('foods');
   let row = d.foodId ? foods.find((f) => f.id === d.foodId) : null;
   if (!row && d.food) row = foods.find((f) => isSameFood(f, d.food)) || null;
+  // A label read from a photo: the saved food of the same name becomes this product (the label wins, 12-6).
+  if (!row && d.src === 'label' && d.food) {
+    const twin = labelTwinOf(d);
+    if (twin) row = labelOnto(twin, d.food);
+  }
   const base = row || {
     id: crypto.randomUUID(), name: d.name, brand: d.food.brand ?? null, state: d.food.state || d.state || 'na',
     source: d.food.source || 'manual', fdc_id: d.food.fdc_id ?? null, basis: d.food.basis,
@@ -43,11 +48,19 @@ export function ensureFood(d, { used = false, iso = new Date().toISOString() } =
     use_count: 0, archived: false,
   };
   const aliases = withAlias(base.aliases, d.aliasPhrase, base.name);
-  if (row && !used && aliases.length === (row.aliases || []).length) return row;
+  if (row && !used && aliases.length === (row.aliases || []).length && foods.includes(row)) return row;
   return store.put('foods', {
     ...base, aliases,
     ...(used ? { use_count: (Number(base.use_count) || 0) + 1, last_qty: d.qty, last_unit: d.unit, last_used_at: iso } : {}),
   });
+}
+
+/** The saved food a label line will rewrite when it is saved, or null. */
+export function labelTwinOf(d) {
+  if (d.src !== 'label' || !d.food || d.foodId) return null;
+  const foods = store.all('foods');
+  if (foods.some((f) => isSameFood(f, d.food))) return null; // already saved exactly like this
+  return findLabelTwin(foods, d.food, d.replaceId);
 }
 
 /** Writes the meal. Returns { mealId, totals }. Throws only if an item has no usable numbers. */
@@ -58,6 +71,7 @@ function saveMeal({ day, drafts, inputKind, heard }) {
   const macros = drafts.map((d) => {
     const m = calc(d);
     if (!m) throw new Error(`No numbers for ${d.name}`);
+    if (!(Number(d.qty) > 0)) throw new Error(`How much ${String(d.name).toLowerCase()}?`);
     return m;
   });
   const foodIds = drafts.map((d) => { const row = ensureFood(d, { used: true, iso }); return row ? row.id : null; });
@@ -161,12 +175,14 @@ function openConfirm({ day, heard, drafts, inputKind, onSaved }) {
           const tag = tagOf(d);
           const grams = d.unit === 'serving' && m && m.grams != null ? ` · ${fmtQty(m.grams)} g` : '';
           const amount = d.needsAmount ? '<b class="fd-ask">How much?</b>' : d.unit === 'serving'
-            ? `${fmtQty(d.qty)} serving${Number(d.qty) === 1 ? '' : 's'}${d.food && d.food.serving_label ? ` (${esc(d.food.serving_label)})` : ''}`
+            ? `${amountInput(d.qty, 'serving')} serving${Number(d.qty) === 1 ? '' : 's'}${d.food && d.food.serving_label ? ` (${esc(d.food.serving_label)})` : ''}`
             : `${d.approx ? '≈ ' : ''}${fmtQty(d.qty)} g`;
           const state = d.food && (d.state === 'raw' || d.state === 'cooked') ? ` · ${d.state}${d.assumed ? ' (assumed)' : ''}` : '';
+          const twin = labelTwinOf(d);
+          const updates = twin ? ` · updates your saved ${esc(String(twin.name).toLowerCase())}` : '';
           return `<div class="fd-item row" data-i="${i}">
             <div><div class="fd-iname">${esc(d.name)}${tag ? `<span class="fd-tag fd-tag-${esc(tag.toLowerCase().replace(' ', '-'))}">${esc(tag)}</span>` : '<span class="fd-tag fd-tag-none">NO MATCH</span>'}</div>
-              <div class="fd-iwhat">${m ? `${amount}${grams}${state}${d.src === 'estimate' ? ` · best guess${d.food && d.food.brand && /pollo|chipotle|mcdonald|taco|burger|grill|kitchen|cafe|restaurant|subway|wendy|panda|chick|wingstop|in-n-out|five guys|jack/i.test(d.food.brand) ? '' : ', snap the label to make it exact'}` : ''}` : esc(amount)} · <button type="button" class="fd-edit" data-change="${i}">${m ? 'change' : 'find it'}</button></div></div>
+              <div class="fd-iwhat">${m ? `${amount}${grams}${state}${d.src === 'estimate' ? ` · best guess${d.food && d.food.brand && /pollo|chipotle|mcdonald|taco|burger|grill|kitchen|cafe|restaurant|subway|wendy|panda|chick|wingstop|in-n-out|five guys|jack/i.test(d.food.brand) ? '' : ', snap the label to make it exact'}` : ''}${updates}` : esc(amount)} · <button type="button" class="fd-edit" data-change="${i}">${m ? 'change' : 'find it'}</button></div></div>
             <div class="fd-k">${m && !d.needsAmount ? `${fmt.cal(m.kcal)} cal<small>${fmt.g(m.protein)} P · ${fmt.g(m.carbs)} C · ${fmt.g(m.fat)} F</small>` : '<small>—</small>'}</div></div>`;
         }).join('');
         main.innerHTML = `${day === today() ? '' : `<p class="fd-sub">Adding to ${esc(fmtDay(day, 'short'))}</p>`}
@@ -218,7 +234,7 @@ function openConfirm({ day, heard, drafts, inputKind, onSaved }) {
 
 // ---------- label photo ----------
 
-function openLabelSheet({ food, perContainer, day, onDone }) {
+function openLabelSheet({ food, perContainer, twinId, day, onDone }) {
   // From the + he is logging food: the label sheet logs in one tap (1 serving filled in) and keeps the food in
   // My foods for next time. "Only save it" is the side door. (12-01: "Save to My foods" as the main button
   // saved the powder but logged nothing, and he thought the app lost it.)
@@ -228,7 +244,12 @@ function openLabelSheet({ food, perContainer, day, onDone }) {
       const units = unitsFor(food);
       const hasServing = units.includes('serving');
       let unit = hasServing ? 'serving' : 'g';
-      body.innerHTML = `<div class="field-row"><label for="lbName">Name</label><input id="lbName" class="field" autocomplete="off" value="${esc(food.name || '')}"></div>
+      // He already has this food saved under his own name (from the plain food list, or an older label): the label
+      // wins. That saved food becomes this product, and keeps his name for it unless he types another.
+      const all = store.all('foods');
+      const twin = all.some((f) => isSameFood(f, { ...food, source: 'label', fdc_id: null })) ? null : findLabelTwin(all, food, twinId);
+      body.innerHTML = `<div class="field-row"><label for="lbName">Name</label><input id="lbName" class="field" autocomplete="off" value="${esc((twin ? twin.name : food.name) || '')}"></div>
+        ${twin ? `<p class="hint" id="lbTwin">This updates your saved ${esc(String(twin.name).toLowerCase())} to the numbers and serving on this label. Meals already logged stay as they are.</p>` : ''}
         <div class="fd-lbnums"><div class="lbl">Printed on the label</div><b>${esc(perText(food))}</b>
           ${perContainer ? `<div class="sub">${esc(fmtQty(perContainer))} servings per container</div>` : ''}</div>
         <div class="field-row"><label for="lbQty">How much did you have?${food.serving_label && hasServing ? ` · 1 serving = ${esc(food.serving_label)}` : ''}</label>
@@ -239,11 +260,10 @@ function openLabelSheet({ food, perContainer, day, onDone }) {
         <div class="btns"><button class="btn ghost" id="lbCancel" style="flex:0 0 110px">Cancel</button><button class="btn" id="lbSave">Log it</button></div>
         <button type="button" class="linkbtn" id="lbOnly" style="margin-top:12px">Only save it to My foods, don't log</button>`;
       const $ = (id) => body.querySelector('#' + id);
-      const qtyVal = () => {
-        const raw = $('lbQty').value.trim().replace(',', '.');
-        const v = Number(raw);
-        return raw === '' ? NaN : (Number.isFinite(v) && v > 0 ? v : NaN);
-      };
+      // What the box shows is rounded; `exact` is the amount behind it until he types something else.
+      let shown = $('lbQty').value;
+      let exact = hasServing ? 1 : 0;
+      const qtyVal = () => typedAmount($('lbQty').value, shown, exact, unit);
       const preview = () => {
         const q = qtyVal();
         const m = Number.isNaN(q) ? null : safeMacros(food, q, unit);
@@ -256,10 +276,11 @@ function openLabelSheet({ food, perContainer, day, onDone }) {
           const btn = e.target.closest('button[data-u]');
           if (!btn) return;
           const q = qtyVal();
-          // keep the same amount when switching: 1 serving <-> 82 g
-          if (!Number.isNaN(q) && food.serving_g) {
-            if (unit === 'serving' && btn.dataset.u === 'g') $('lbQty').value = String(fmtQty(q * food.serving_g));
-            if (unit === 'g' && btn.dataset.u === 'serving') $('lbQty').value = String(fmtQty(q / food.serving_g));
+          // keep the same amount when switching: 1 serving <-> 82 g (exactly: the box only shows it rounded)
+          if (!Number.isNaN(q) && food.serving_g && unit !== btn.dataset.u) {
+            exact = flipAmount(food, q, unit, btn.dataset.u);
+            shown = amountInput(exact, btn.dataset.u);
+            $('lbQty').value = shown;
           }
           unit = btn.dataset.u;
           $('lbUnit').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === btn));
@@ -268,7 +289,12 @@ function openLabelSheet({ food, perContainer, day, onDone }) {
       }
       const keepFood = (name) => {
         const candidate = { ...food, name, source: 'label', fdc_id: null };
-        return store.all('foods').find((f) => isSameFood(f, candidate)) || store.put('foods', {
+        const foods = store.all('foods');
+        const same = foods.find((f) => isSameFood(f, candidate));
+        if (same) return same;
+        const now = twin ? foods.find((f) => f.id === twin.id && !f.archived) : null;
+        if (now) return store.put('foods', labelOnto(now, food, name));
+        return store.put('foods', {
           id: crypto.randomUUID(), name, brand: food.brand ?? null, state: food.state || 'na', source: 'label', fdc_id: null,
           basis: food.basis, kcal: food.kcal, protein: food.protein, carbs: food.carbs, fat: food.fat,
           serving_g: food.serving_g ?? null, serving_label: food.serving_label ?? null, aliases: [], is_default_state: true,
@@ -289,7 +315,7 @@ function openLabelSheet({ food, perContainer, day, onDone }) {
         const name = $('lbName').value.trim();
         const qty = qtyVal();
         if (!name) { $('lbHint').textContent = 'Give it a name.'; return; }
-        if (Number.isNaN(qty)) { $('lbHint').textContent = 'Enter how much, like 1 serving or 82 g.'; return; }
+        if (Number.isNaN(qty)) { $('lbHint').textContent = amountProblem($('lbQty').value, unit) || 'Enter how much, like 1 serving or 82 g.'; return; }
         const row = keepFood(name);
         const d = draftFromSavedFood(row, { qty, unit });
         d.src = 'label';
@@ -480,7 +506,7 @@ export function open({ day } = {}) {
           }
           if (files.length === 1 && results[0].kind === 'label' && results[0].label && results[0].label.food) {
             const r = results[0];
-            openLabelSheet({ food: r.label.food, perContainer: r.label.servings_per_container, day: target, onDone: afterSaved });
+            openLabelSheet({ food: r.label.food, perContainer: r.label.servings_per_container, twinId: r.label.food_id, day: target, onDone: afterSaved });
             return;
           }
           const drafts = [];
@@ -490,7 +516,7 @@ export function open({ day } = {}) {
           for (const r of results) {
             if (r.kind === 'label' && r.label && r.label.food) {
               // a label alone says nothing about the amount: one serving, marked approximate, change it on the sheet
-              const d = draftFromItem({ name: r.label.food.name, state: 'na', qty: 1, unit: 'serving', grams: r.label.food.serving_g, estimate: true, match: { kind: 'label', food: r.label.food } }, all);
+              const d = draftFromItem({ name: r.label.food.name, state: 'na', qty: 1, unit: 'serving', grams: r.label.food.serving_g, estimate: true, match: { kind: 'label', food: r.label.food, food_id: r.label.food_id } }, all);
               drafts.push(d);
               if (r.heard) heard.push(r.heard);
             } else if ((r.kind === 'scale' || r.kind === 'plate') && Array.isArray(r.items) && r.items.length) {
@@ -501,9 +527,10 @@ export function open({ day } = {}) {
             } else if (r.kind !== 'error') unread += 1;
           }
           // A food he weighed is not counted again because it also shows at the edge of a plate photo (12-2).
+          // (12-6: emptying `drafts` here also emptied `kept`, the same array, so a plate photo on its own
+          // always ended in "I could not tell what that photo shows".)
           const { drafts: kept, dropped } = dropPlateDuplicates(drafts);
-          drafts.length = 0;
-          drafts.push(...kept);
+          drafts.splice(0, drafts.length, ...kept.slice());
           if (!drafts.length) { note('I could not tell what that photo shows. Try a closer shot, or type what you ate.', true); return; }
           const kind = anyPlate ? 'plate_photo' : results.some((r) => r.kind === 'scale') ? 'scale_photo' : 'label_photo';
           openConfirm({ day: target, heard: heard.join(' · ') || null, drafts, inputKind: kind, onSaved: afterSaved });
@@ -523,7 +550,7 @@ export function open({ day } = {}) {
             return;
           }
           if (r.kind === 'label' && r.label && r.label.food) {
-            openLabelSheet({ food: r.label.food, perContainer: r.label.servings_per_container, day: target, onDone: afterSaved });
+            openLabelSheet({ food: r.label.food, perContainer: r.label.servings_per_container, twinId: r.label.food_id, day: target, onDone: afterSaved });
             return;
           }
           // The photo still does not settle it: his words alone are enough to log it.

@@ -3,7 +3,7 @@
 import { store } from '../store.js';
 import * as api from '../api.js';
 import { esc, fmt, sheet, toast } from '../ui.js';
-import { unitsFor, normPhrase, stateTwin, fmtQty } from '../lib/nutrition.js';
+import { unitsFor, normPhrase, stateTwin, fmtQty, amountInput, typedAmount, amountProblem, flipAmount } from '../lib/nutrition.js';
 import { calc, tagOf, applyPick } from '../lib/food-draft.js';
 
 export const macroLine = (m) => `${fmt.cal(m.kcal)} cal · ${fmt.g(m.protein)} P · ${fmt.g(m.carbs)} C · ${fmt.g(m.fat)} F`;
@@ -33,6 +33,8 @@ const tagHtml = (d) => (tagOf(d) ? `<span class="fd-tag">${esc(tagOf(d))}</span>
  */
 export function openItemEditor({ title = 'Change', draft, saveLabel = 'Done', canSwap = true, canRemove = false, allowState = true, onSave, onRemove }) {
   let d = { ...draft };
+  let shown = null; // what the amount box was filled with: untouched, the exact amount behind it stays (1.78 = 81.7 g)
+  let done = false; // a second tap on the button while the sheet closes must not save twice
   sheet({
     title,
     render(body, close) {
@@ -46,6 +48,7 @@ export function openItemEditor({ title = 'Change', draft, saveLabel = 'Done', ca
           return;
         }
         const units = unitsFor(d.food);
+        shown = d.needsAmount || !(Number(d.qty) > 0) ? '' : amountInput(d.qty, d.unit);
         const unitCtl = units.length > 1
           ? `<div class="seg fd-unit" id="fdUnit">${units.map((u) => `<button type="button" data-u="${u}" class="${u === d.unit ? 'on' : ''}">${u === 'g' ? 'g' : 'servings'}</button>`).join('')}</div>`
           : `<span class="fd-unit-one">${units[0] === 'g' ? 'g' : 'servings'}</span>`;
@@ -54,7 +57,7 @@ export function openItemEditor({ title = 'Change', draft, saveLabel = 'Done', ca
           : '';
         body.innerHTML = `<div class="fd-ed-head"><b>${esc(d.name)}</b>${tagHtml(d)}</div>
           <div class="field-row"><label for="fdQty">Amount</label>
-            <div class="fd-amt"><input id="fdQty" class="field" type="text" inputmode="decimal" autocomplete="off" value="${esc(fmtQty(d.qty))}">${unitCtl}</div></div>
+            <div class="fd-amt"><input id="fdQty" class="field" type="text" inputmode="decimal" autocomplete="off" value="${esc(shown)}">${unitCtl}</div></div>
           ${stateCtl}
           <div class="fd-preview" id="fdPrev"></div>
           <p class="hint">${esc(d.food.serving_g || d.food.basis === 'serving' ? perText(d.food).replace(/^per /, '1 serving = ') : perText(d.food))}</p>
@@ -65,16 +68,18 @@ export function openItemEditor({ title = 'Change', draft, saveLabel = 'Done', ca
       const readQty = () => {
         const el = body.querySelector('#fdQty');
         if (!el) return;
-        const v = Number(el.value.trim().replace(',', '.'));
-        d.qty = Number.isFinite(v) && el.value.trim() !== '' ? v : NaN;
+        if (shown != null && el.value.trim() === shown && Number(d.qty) > 0) return; // untouched: keep the exact amount
+        d.qty = typedAmount(el.value, null, null, d.unit);
         d.approx = false; // he typed the amount himself
         d.needsAmount = false;
+        shown = null;
       };
       const preview = () => {
         const el = body.querySelector('#fdPrev');
         if (!el) return;
         const m = Number.isFinite(d.qty) && d.qty > 0 ? calc(d) : null;
-        el.textContent = m ? macroLine(m) : 'Enter an amount';
+        const box = body.querySelector('#fdQty');
+        el.textContent = m ? macroLine(m) : (box && amountProblem(box.value, d.unit)) || 'Enter an amount';
         const btn = body.querySelector('#fdEdSave');
         if (btn) btn.disabled = !m;
       };
@@ -86,12 +91,9 @@ export function openItemEditor({ title = 'Change', draft, saveLabel = 'Done', ca
           readQty();
           const from = d.unit;
           if (from !== b.dataset.u) {
-            const m = calc(d);
-            // keep the same real amount when flipping between grams and servings
-            if (m && m.grams != null && Number.isFinite(d.qty)) {
-              if (b.dataset.u === 'g') d.qty = Math.round(m.grams * 10) / 10;
-              else if (d.food.serving_g) d.qty = Math.round((m.grams / Number(d.food.serving_g)) * 100) / 100;
-            }
+            // keep the same real amount when flipping between grams and servings, unrounded: the box shows it
+            // rounded, and flipping back gives the grams he started with (12-6: 81.7 g -> 1.8 servings -> 82.8 g)
+            if (Number.isFinite(d.qty) && d.qty > 0) d.qty = flipAmount(d.food, d.qty, from, b.dataset.u);
             d.unit = b.dataset.u;
           }
           return draw();
@@ -100,7 +102,8 @@ export function openItemEditor({ title = 'Change', draft, saveLabel = 'Done', ca
         const a = b.dataset.a;
         if (a === 'save') {
           readQty();
-          if (!calc(d) || !(d.qty > 0)) return;
+          if (done || !calc(d) || !(d.qty > 0)) return;
+          done = true;
           close();
           onSave({ ...d });
         } else if (a === 'remove') {

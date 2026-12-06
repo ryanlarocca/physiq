@@ -36,6 +36,7 @@ export function draftFromItem(item, foods, newId = () => crypto.randomUUID()) {
     // `plate` (set by the caller for plate photos) is a real estimate; a server `estimate` on its own only means the
     // weight came from a count or size ("a banana"), so the numbers are still USDA / My foods and only the grams are approximate.
     estimate: !!item.plate, approx: !!item.estimate && !item.plate, src: null, food: null, foodId: null, aliasPhrase: null,
+    plate: !!item.plate, replaceId: null,
   };
   const m = item.match || { kind: 'none' };
   if (m.kind === 'my_food') {
@@ -46,10 +47,15 @@ export function draftFromItem(item, foods, newId = () => crypto.randomUUID()) {
     d.src = m.kind === 'estimate' || m.food.source === 'estimate' ? 'estimate' : m.food.source === 'label' ? 'label' : 'usda';
     // A best guess from the model (no database had the food): the numbers themselves are the estimate.
     if (d.src === 'estimate') { d.estimate = true; d.approx = false; }
+    // A label read from the photo wins over the saved food of the same name; saving rewrites that saved food
+    // as this product (12-6, Bob Evans egg whites). The server names the saved food it matched.
+    if (d.src === 'label' && m.food_id && foods.some((x) => x.id === m.food_id && !x.archived)) d.replaceId = m.food_id;
   }
   if (d.food) {
     if (STATES.includes(d.food.state)) d.state = d.food.state; // the numbers are for that state: never show another
     fitAmount(d, item.grams);
+    // Zero is not an amount (a scale that reads 0.0, an empty count): ask, never log 0 g.
+    if (!(Number(d.qty) > 0)) { d.qty = 0; d.needsAmount = true; d.approx = false; }
   }
   return d;
 }
@@ -79,6 +85,9 @@ export function applyPick(d, pick, { keepName = false } = {}) {
   const next = { ...d, food: pick.food, foodId: pick.foodId || null, src: pick.src };
   if (STATES.includes(pick.food.state)) next.state = pick.food.state;
   next.assumed = false;
+  next.replaceId = null;
+  // A best guess swapped for a real food carries real numbers now. A plate photo's weight is still a guess.
+  if (d.src === 'estimate' && pick.src !== 'estimate' && !d.plate) next.estimate = false;
   if (!keepName) {
     next.aliasPhrase = d.aliasPhrase || d.origName || d.name;
     next.name = cap(pick.food.name || d.name);
@@ -145,7 +154,7 @@ export function sameFood(a, b) {
  */
 export function dropPlateDuplicates(drafts) {
   const weighed = drafts.filter((d) => d.fromPhoto === 'scale');
-  if (!weighed.length) return { drafts, dropped: [] };
+  if (!weighed.length) return { drafts: drafts.slice(), dropped: [] }; // a copy: the caller empties and refills its own list
   const dropped = [];
   const kept = drafts.filter((d) => {
     if (d.fromPhoto !== 'plate') return true;

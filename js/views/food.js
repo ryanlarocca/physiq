@@ -1,7 +1,7 @@
 // Food page: the day's calories + macros, the meals eaten (tap one to fix it), and the My foods manager used by Settings.
 import { store } from '../store.js';
 import { today, addDays, fmtDay } from '../lib/dates.js';
-import { dayTotals, groupMeals, leftOver, amountText, macrosFor } from '../lib/nutrition.js';
+import { dayTotals, groupMeals, leftOver, amountText, macrosFor, rowFitsFood } from '../lib/nutrition.js';
 import { draftFromLogRow } from '../lib/food-draft.js';
 import { esc, fmt, sheet, toast, busy, confirmSheet } from '../ui.js';
 import * as settings from './settings.js';
@@ -117,14 +117,19 @@ function foodFromSnapshot(row) {
   const base = { name: row.name, brand: null, state: row.state || 'na', source: 'manual', fdc_id: null, serving_label: null };
   if (row.unit === 'serving') {
     const g = Number(row.grams);
-    return { ...base, basis: 'serving', kcal: row.kcal / qty, protein: row.protein / qty, carbs: row.carbs / qty, fat: row.fat / qty, serving_g: g > 0 ? g / qty : null };
+    // With a known weight the stand-in is per 100 g with its own serving, so it can be changed in grams too.
+    if (g > 0) return { ...base, basis: '100g', kcal: (row.kcal * 100) / g, protein: (row.protein * 100) / g, carbs: (row.carbs * 100) / g, fat: (row.fat * 100) / g, serving_g: g / qty };
+    return { ...base, basis: 'serving', kcal: row.kcal / qty, protein: row.protein / qty, carbs: row.carbs / qty, fat: row.fat / qty, serving_g: null };
   }
   const g = Number(row.grams) || qty;
   return { ...base, basis: '100g', kcal: (row.kcal * 100) / g, protein: (row.protein * 100) / g, carbs: (row.carbs * 100) / g, fat: (row.fat * 100) / g, serving_g: null };
 }
 
 function editItem(row) {
-  const saved = store.all('foods').find((f) => f.id === row.food_id) || null;
+  const linked = store.all('foods').find((f) => f.id === row.food_id) || null;
+  // The saved food changed after this was logged (new label, edited numbers, serving removed): edit the row from
+  // its own numbers, so changing the amount never swaps in the food's new numbers behind his back.
+  const saved = linked && rowFitsFood(row, linked) ? linked : null;
   const food = saved || foodFromSnapshot(row);
   if (!food) { toast('This item cannot be edited. Delete it and add it again.'); return; }
   const draft = draftFromLogRow(row, saved);
@@ -133,7 +138,7 @@ function editItem(row) {
     title: 'Change amount', draft, saveLabel: 'Save', canSwap: false, canRemove: false, allowState: !!saved,
     onSave: (nd) => {
       const m = macrosFor(nd.food, nd.qty, nd.unit);
-      const keep = nd.foodId || (saved ? saved.id : null);
+      const keep = nd.foodId || row.food_id || null;
       const foodId = nd.food !== food ? (ensureFood(nd) || { id: null }).id : keep;
       store.put('food_log', {
         ...row, food_id: foodId, name: nd.name, state: nd.state, qty: nd.qty, unit: nd.unit, grams: m.grams,
@@ -250,7 +255,26 @@ function editFood(f) {
         set(b.dataset[attr]);
         $(id).querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
       });
-      seg('efBasis', 'b', (x) => { basis = x; });
+      // The boxes hold numbers for the basis that is lit. Switching the basis converts them (12-6: it only flipped
+      // the switch, so "25 cal per serving" was saved as "25 cal per 100 g").
+      const boxes = ['efKcal', 'efPro', 'efCarb', 'efFat'];
+      const typed = () => Object.fromEntries(boxes.map((id) => [id, $(id).value]));
+      let filled = typed(); // what the sheet put in the boxes
+      let exact = { efKcal: shown.kcal, efPro: shown.protein, efCarb: shown.carbs, efFat: shown.fat }; // the unrounded numbers behind them
+      const current = (id) => ($(id).value === filled[id] ? exact[id] : num(id));
+      seg('efBasis', 'b', (x) => {
+        if (x === basis) return;
+        const sg = num('efSg');
+        if (sg > 0) {
+          const k = x === '100g' ? 100 / sg : sg / 100;
+          const next = {};
+          for (const id of boxes) { const n = current(id); next[id] = n == null ? null : n * k; }
+          for (const id of boxes) $(id).value = v(next[id]);
+          exact = next;
+          filled = typed();
+        }
+        basis = x;
+      });
       seg('efState', 's', (x) => { state = x; });
       seg('efDef', 'd', (x) => { dflt = x === '1'; });
       const num = (id) => {
@@ -261,7 +285,7 @@ function editFood(f) {
       const save = $('efSave');
       save.onclick = () => busy(save, Promise.resolve().then(() => {
         const name = $('efName').value.trim();
-        const [kcal, protein, carbs, fat] = ['efKcal', 'efPro', 'efCarb', 'efFat'].map(num);
+        const [kcal, protein, carbs, fat] = boxes.map(current);
         if (!name) { $('efHint').textContent = 'Give it a name.'; return; }
         if ([kcal, protein, carbs, fat].includes(null)) { $('efHint').textContent = 'Fill in all four numbers (0 is fine).'; return; }
         const sg = num('efSg');
