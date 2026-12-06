@@ -1,6 +1,6 @@
 // Physiq 2.0 service worker. Bump VERSION on every deploy: Settings shows it and a new value is what
 // makes phones pick up the new files.
-const VERSION = '2.0.12';
+const VERSION = '2.0.13';
 const CACHE = `physiq-${VERSION}`; // never 'physiq-v2-…': that prefix belonged to the old /v2/ address
 const PRECACHE = [
   './', './index.html', './manifest.json', './css/app.css', './css/food.css', './css/gym.css', './css/progress.css',

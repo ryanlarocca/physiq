@@ -124,7 +124,10 @@ food-math rule above.
 POST /api/food/parse   { text, myFoods:[{id,name,brand,state,aliases,basis,serving_g,serving_label,is_default_state}] }
   → { heard, items:[ Item ] }
 POST /api/food/photo   { imageBase64, mimeType, caption?, myFoods }
-  → { kind:'label'|'scale'|'plate'|'unknown', heard?, label?:{ food: Food, servings_per_container? }, items?:[ Item ] }
+  → { kind:'label'|'scale'|'plate'|'unknown', heard?, label?:{ food: Food, servings_per_container?, food_id? }, items?:[ Item ] }
+     (audit 2026-12-06) A label read from a photo always wins: a scale photo with the label in view answers
+     match { kind:'label', food, food_id? }, never 'my_food'. `food_id` (here and in `label`) names the saved food
+     of the same name; the phone rewrites that saved food as the labelled product when the line is saved.
 GET  /api/food/search?q=…&state=raw|cooked|na     → { results:[ { fdc_id, description, food: Food } ] }
 GET  /api/health                                   → { ok:true, version }
 Item = { name, state:'raw'|'cooked'|'na', assumed_state:boolean, qty:number, unit:'g'|'serving', grams:number|null,
