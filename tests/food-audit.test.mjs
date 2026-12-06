@@ -200,3 +200,42 @@ test('a phone copy that already holds a row twice paints it once', async () => {
   assert.equal(store.all('food_log').length, 2);
   store.stop();
 });
+
+test('offline: a new food logged, then used again before the first sync, still reaches the server (the meal is not dropped)', async () => {
+  const mem = new Map();
+  const storage = { get: async (k) => mem.get(k) ?? null, set: async (k, v) => { mem.set(k, v); }, del: async (k) => { mem.delete(k); } };
+  const tables = { foods: [], food_log: [] };
+  let offline = true;
+  const rejected = [];
+  // PostgREST with the real foreign key: food_log.food_id must exist in foods, else 409
+  const fetch = async (url, init = {}) => {
+    if (offline) throw new TypeError('Failed to fetch');
+    const u = new URL(url);
+    const table = u.pathname.split('/').pop();
+    const res = (status, body) => ({ status, ok: status < 300, json: async () => body });
+    if ((init.method || 'GET') === 'POST') {
+      const body = JSON.parse(init.body);
+      if (table === 'food_log' && body.food_id && !tables.foods.some((f) => f.id === body.food_id)) { rejected.push(body.id); return res(409, { code: '23503' }); }
+      const list = (tables[table] ||= []);
+      const i = list.findIndex((r) => r.id === body.id);
+      if (i >= 0) list[i] = body; else list.push(body);
+      return res(201, null);
+    }
+    return res(200, (tables[table] || []).slice(0, 1000));
+  };
+  let n = 0;
+  const store = createStore({ fetch, storage, getToken: async () => 't', refreshToken: async () => 't', url: 'https://x.test', anonKey: 'anon', now: () => Date.UTC(2026, 11, 6, 20, 0, 0), uuid: () => `op-${++n}` });
+  await store.init({ id: 'u1' });
+  store.put('foods', { id: 'food-x', name: 'Granola', use_count: 1 });
+  store.put('food_log', { id: 'log-a', day: '2026-12-06', food_id: 'food-x', name: 'Granola', kcal: 200 });
+  await store.syncNow(); // no signal: both stay queued
+  store.put('foods', { id: 'food-x', name: 'Granola', use_count: 2 }); // tapped again: the food row is written again
+  store.put('food_log', { id: 'log-b', day: '2026-12-06', food_id: 'food-x', name: 'Granola', kcal: 200 });
+  offline = false;
+  await store.syncNow();
+  assert.deepEqual(rejected, []);
+  assert.deepEqual(tables.food_log.map((r) => r.id), ['log-a', 'log-b']);
+  assert.equal(tables.foods[0].use_count, 2);
+  assert.equal(store.dropped(), 0);
+  store.stop();
+});

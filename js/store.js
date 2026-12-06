@@ -148,8 +148,18 @@ export function createStore(deps) {
 
   function enqueue(op) {
     // A queued (not in flight) earlier op on the same row is superseded by this one.
-    outbox = outbox.filter((o, i) => !(o.table === op.table && o.key === op.key && !(i === 0 && flushing)));
-    outbox.push(op);
+    const same = (o, i) => o.table === op.table && o.key === op.key && !(i === 0 && flushing);
+    const at = outbox.findIndex(same);
+    if (at >= 0 && op.kind === 'put' && outbox[at].kind === 'put') {
+      // A newer write of the same row takes the OLDER one's place in line. Moving it to the back let a meal go out
+      // before the new food it points at (food logged, then tapped again with no signal): the server refused the
+      // meal for good and it was dropped (found 12-6).
+      const first = outbox[at];
+      outbox = outbox.filter((o, i) => o === first || !same(o, i)).map((o) => (o === first ? op : o));
+    } else {
+      outbox = outbox.filter((o, i) => !same(o, i));
+      outbox.push(op);
+    }
     persistOutbox();
   }
 
