@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   dayTotals, macrosFor, normPhrase, unitsFor, safeMacros, defaultAmount, sumMacros, fmtQty, amountText,
-  groupMeals, leftOver, withAlias, isSameFood, stateTwin,
+  groupMeals, leftOver, withAlias, isSameFood, stateTwin, sameLabelProduct,
 } from '../js/lib/nutrition.js';
 import { draftFromItem, draftFromSavedFood, applyPick, calc, tagOf, logSource } from '../js/lib/food-draft.js';
 
@@ -173,4 +173,12 @@ test('draftFromSavedFood uses the given amount', () => {
 test('a counted item ("a banana") keeps its real source; only the weight is approximate', () => {
   const d = draftFromItem({ name: 'chicken', state: 'raw', qty: 150, unit: 'g', estimate: true, match: { kind: 'usda', food: CHICKEN } }, [], id);
   assert.equal(tagOf(d), 'USDA'); assert.equal(logSource(d), 'usda'); assert.equal(d.approx, true); assert.equal(d.estimate, false);
+});
+
+test('12-6: the same label saved per serving and per 100 g is one product (rice chips)', () => {
+  const saved = [{ id: 'a', name: 'Popped Rice Chips', brand: 'Quaker', source: 'label', basis: 'serving', kcal: 110, protein: 1, carbs: 23, fat: 1.5, serving_g: 28, archived: false }];
+  const read = { name: 'Quaker Rice Chips', brand: 'Quaker', source: 'label', basis: '100g', kcal: 392.857, protein: 3.5714, carbs: 82.143, fat: 5.357, serving_g: 28 };
+  assert.equal(sameLabelProduct(saved, read)?.id, 'a');
+  assert.equal(sameLabelProduct(saved, { ...read, kcal: 420 }), null); // other numbers = another product
+  assert.equal(sameLabelProduct(saved, { ...read, brand: 'Lays' }), null); // another brand
 });

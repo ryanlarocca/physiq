@@ -234,8 +234,15 @@ try {
   ck('banana 1 serving = 118 g = 105 cal', bananaRow && bananaRow.unit === 'serving' && near(bananaRow.grams, 118) && near(bananaRow.kcal, 105.02));
   ck('source usda, input_kind text, heard stored', rowsA?.every((r) => r.source === 'usda' && r.input_kind === 'text' && /300 grams/.test(r.heard)) && rowsA.every((r) => r.day === TODAY));
   const foodsA = await db(`select * from foods where user_id='${uid}' order by name`);
-  ck('new foods saved to My foods', foodsA.length === 3 && foodsA.every((f) => f.use_count === 1 && f.source === 'usda'));
-  ck('chicken food remembers last amount 200 g', foodsA.find((f) => f.name === 'Chicken breast')?.last_qty == 200);
+  // 12-6 rule: a generic (USDA) match logs but is never saved as a new food. Only labels, his basics and hand saves are.
+  ck('generic foods are NOT saved to My foods (12-6)', foodsA.length === 0 && rowsA?.every((r) => r.food_id == null));
+  // His basics are seeded like his real account (chicken, rice, banana), so the tap flows below have something to tap.
+  await page.evaluate(async (F) => {
+    const { store } = await import('./js/store.js');
+    const basic = (f, extra = {}) => store.put('foods', { id: crypto.randomUUID(), ...f, aliases: [], is_default_state: true, use_count: 1, archived: false, ...extra });
+    basic(F.chicken, { last_qty: 200, last_unit: 'g' }); basic(F.rice); basic(F.banana);
+  }, { chicken: F.chicken, rice: F.rice, banana: F.banana });
+  ck('basics seeded', !!(await waitFor(async () => (await db(`select 1 from foods where user_id='${uid}'`)).length === 3)));
 
   console.log('[5] Chips, amount prefilled, fast prompt');
   await page.evaluate(async () => { const { store } = await import('./js/store.js'); store.put('fasts', { id: crypto.randomUUID(), started_at: new Date(Date.now() - 3600000).toISOString(), ended_at: null }); });
@@ -283,8 +290,9 @@ try {
   await sleep(400);
   ck('confirm shows the swapped food', (await text('.fd-items')).includes('Chicken breast'));
   await click('#fdSave');
-  const alias = await waitFor(async () => { const r = await db(`select aliases, use_count from foods where user_id='${uid}' and name='Chicken breast' and state='raw'`); return r[0]?.aliases?.includes('chicken') ? r[0] : null; });
-  ck('alias "chicken" stored on the matched food', !!alias);
+  await sleep(1500);
+  const after = await db(`select aliases from foods where user_id='${uid}' and name='Chicken breast' and state='raw'`);
+  ck('a swap teaches no new name (12-6)', after.length === 1 && !(after[0].aliases || []).includes('chicken'));
   ck('swap reused the saved food (no duplicate)', (await db(`select 1 from foods where user_id='${uid}' and name='Chicken breast' and state='raw'`)).length === 1);
 
   console.log('[7] raw <-> cooked');
@@ -300,7 +308,7 @@ try {
   await sleep(400);
   ck('confirm shows cooked', (await text('.fd-items')).includes('cooked') && !(await text('.fd-items')).includes('assumed'));
   await click('#fdSave');
-  ck('cooked row + new cooked food saved', !!(await waitFor(async () => (await dbFood(`and state='cooked' and name='Chicken breast'`)).length === 1 && (await db(`select 1 from foods where user_id='${uid}' and name='Chicken breast' and state='cooked'`)).length === 1)));
+  ck('cooked row saved; no new cooked food (12-6: generic matches are not saved)', !!(await waitFor(async () => (await dbFood(`and state='cooked' and name='Chicken breast'`)).length === 1 && (await db(`select 1 from foods where user_id='${uid}' and name='Chicken breast' and state='cooked'`)).length === 0)));
   ck('search was asked for cooked', api.calls.some((x) => x.path === '/api/food/search'));
 
   console.log('[8] No match -> manual entry');

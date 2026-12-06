@@ -236,10 +236,17 @@ function brandFits(a, b) {
  * not in conflict. (12-4: the honey peanut butter jar was read as "Peanut butter" one day and "Honey peanut butter"
  * another; "Lucerne" / "Lucerne Dairy Farms" cheese was saved twice.)
  */
+// Numbers per 100 g whichever way they are stored, so a label saved "per serving" one day and "per 100 g" the
+// next is still one product (12-6: Quaker rice chips were saved twice, 110 per 28 g and 392.9 per 100 g).
+const per100 = (f, k) => (f.basis === 'serving'
+  ? (Number(f.serving_g) > 0 ? (Number(f[k]) * 100) / Number(f.serving_g) : NaN)
+  : Number(f[k]));
+const closeNum = (a, b) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= Math.max(0.05, Math.abs(b) * 0.005);
+
 export function sameLabelProduct(foods, food) {
-  return foods.find((f) => !f.archived && f.source === 'label' && f.basis === food.basis && brandFits(f.brand, food.brand)
+  return foods.find((f) => !f.archived && f.source === 'label' && brandFits(f.brand, food.brand)
     && Number(f.serving_g) > 0 && Math.abs(Number(f.serving_g) - Number(food.serving_g)) < 0.01
-    && ['kcal', 'protein', 'carbs', 'fat'].every((k) => Math.abs(Number(f[k]) - Number(food[k])) < 0.01)) || null;
+    && ['kcal', 'protein', 'carbs', 'fat'].every((k) => closeNum(per100(f, k), per100(food, k)))) || null;
 }
 
 /**

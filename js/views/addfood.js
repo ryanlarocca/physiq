@@ -25,7 +25,7 @@ function loggedAtFor(day, now = new Date()) {
 // ---------- saving ----------
 
 /**
- * The My foods row for a draft: the saved one, or a new one made from the draft's Food (so next time it is a tap).
+ * The My foods row for a draft: the saved one, or (labels only, 12-6) a new one made from the label.
  * `used` bumps use_count / last_qty / last_unit / last_used_at; a swapped phrase is remembered as an alias.
  */
 export function ensureFood(d, { used = false, iso = new Date().toISOString() } = {}) {
@@ -40,6 +40,11 @@ export function ensureFood(d, { used = false, iso = new Date().toISOString() } =
     const twin = row ? null : labelTwinOf(d);
     if (twin) row = labelOnto(twin, d.food);
   }
+  // 12-6 (Ryan): My foods is his label library + his basics + what he saves by hand. A voice, photo or search match
+  // to a generic food logs fine but never becomes a new saved food: that is what filled the list with one-offs
+  // (a 905 g "1 fruit" pineapple, a pint-glass beer). Only a label, or numbers he typed in himself, becomes a new
+  // saved food.
+  if (!row && d.src !== 'label' && d.src !== 'manual') return null;
   const base = row || {
     id: crypto.randomUUID(), name: d.name, brand: d.food.brand ?? null, state: d.food.state || d.state || 'na',
     source: d.food.source || 'manual', fdc_id: d.food.fdc_id ?? null, basis: d.food.basis,
@@ -48,7 +53,9 @@ export function ensureFood(d, { used = false, iso = new Date().toISOString() } =
     is_default_state: !foods.some((f) => !f.archived && normPhrase(f.name) === normPhrase(d.name)),
     use_count: 0, archived: false,
   };
-  const aliases = withAlias(base.aliases, d.aliasPhrase, base.name);
+  // A swap never teaches the food a new name (12-6: "ground beef with peppers and onions" became a name for ground
+  // turkey). Names come from labels (labelOnto) and from his own edits.
+  const aliases = Array.isArray(base.aliases) ? base.aliases : [];
   if (row && !used && aliases.length === (row.aliases || []).length && foods.includes(row)) return row;
   return store.put('foods', {
     ...base, aliases,
