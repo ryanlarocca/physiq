@@ -60,7 +60,9 @@ const F = {
   rice: { name: 'White rice', brand: null, state: 'cooked', source: 'usda', fdc_id: 168878, basis: '100g', kcal: 130, protein: 2.7, carbs: 28, fat: 0.3, serving_g: null, serving_label: null },
   milkLabel: { name: '1% Lowfat Milk', brand: 'Lucerne', state: 'na', source: 'label', fdc_id: null, basis: '100g', kcal: (110 * 100) / 240, protein: (8 * 100) / 240, carbs: (13 * 100) / 240, fat: (2.5 * 100) / 240, serving_g: 240, serving_label: '1 cup (240mL)' },
 };
-const usdaItem = (name, food, qty, o = {}) => ({ name, state: food.state, assumed_state: false, qty, unit: 'g', grams: qty, estimate: false, match: { kind: 'usda', fdc_id: food.fdc_id, description: food.name, food }, ...o });
+F.chickenLabel = { name: 'Chicken Breast', brand: 'Foster Farms', state: 'na', source: 'label', fdc_id: null, basis: '100g', kcal: (110 * 100) / 112, protein: (25 * 100) / 112, carbs: 0, fat: (1 * 100) / 112, serving_g: 112, serving_label: '4 oz (112g)' };
+let pairs = 0;
+const usdaItem =(name, food, qty, o = {}) => ({ name, state: food.state, assumed_state: false, qty, unit: 'g', grams: qty, estimate: false, match: { kind: 'usda', fdc_id: food.fdc_id, description: food.name, food }, ...o });
 
 function canned(req, body) {
   const u = new globalThis.URL(req.url());
@@ -72,6 +74,11 @@ function canned(req, body) {
     if (c === 'eggs') return { kind: 'scale', heard: 'Scale shows -81.7 g; label: 3 Tbsp (46g), 25 cal, 5 g protein', items: [{ name: 'egg whites', state: 'na', assumed_state: false, estimate: false, qty: 81.7, unit: 'g', grams: 81.7, match: { kind: 'label', food: BOB, food_id: EGG_ID } }] };
     if (c === 'zero') return { kind: 'scale', heard: 'Scale shows 0.0 g', items: [usdaItem('Chicken breast', F.chicken, 0)] };
     if (c === 'milk label') return { kind: 'label', heard: 'Milk label', label: { food: F.milkLabel, servings_per_container: 8, food_id: MILK_ID } };
+    if (c === 'pair') { // two photos in one go: the chicken on the scale, and the label of its pack
+      pairs += 1;
+      return pairs % 2 ? { kind: 'scale', heard: 'Scale shows 200 g', items: [usdaItem('Chicken breast', F.chicken, 200)] }
+        : { kind: 'label', heard: 'Chicken label', label: { food: F.chickenLabel, servings_per_container: 4 } };
+    }
     return { kind: 'unknown' };
   }
   return null;
@@ -266,6 +273,19 @@ try {
   await page.waitForSelector('[data-del]');
   await sleep(300);
   ck('its meal sheet lists it once', (await page.$$('.sheet-layer:last-child [data-del]')).length === 1, (await page.$$('.sheet-layer:last-child [data-del]')).length);
+  await closeAllSheets();
+
+  console.log('[10] Two photos in one go: the food on the scale and its label');
+  await openPlus();
+  await setVal('#fdText', 'pair');
+  { const [chooser] = await Promise.all([page.waitForFileChooser(), click('#fdCam')]); await chooser.accept([bigPng, bigPng]); }
+  await confirmOpen();
+  line = await text('.fd-items');
+  ck('one line, not two: 200 g at the label numbers (196 cal · 45 P), tagged LABEL', (await page.$$('.fd-items .fd-item')).length === 1 && line.includes('LABEL') && line.includes('200 g') && line.includes('196 cal') && line.includes('45 P'), line);
+  await click('#fdSave');
+  const pair = await waitFor(async () => { const r = await dbFood(`and name ilike 'chicken%'`); return r.length ? r : null; });
+  await sleep(1200);
+  ck('one row logged (196 cal), not the weighed chicken plus "1 serving" of the label', pair && (await dbFood(`and name ilike 'chicken%'`)).length === 1 && near(pair[0].kcal, 196.4, 0.1), pair && pair.map((r) => [r.name, r.qty, r.unit, r.kcal]));
   await closeAllSheets();
 
   const real = errors.filter((e) => !/favicon|net::ERR|Failed to load resource/i.test(e));

@@ -239,3 +239,25 @@ test('offline: a new food logged, then used again before the first sync, still r
   assert.equal(store.dropped(), 0);
   store.stop();
 });
+
+// ---------- several photos: the label photo and the scale photo of the same food ----------
+import { labelOverScale } from '../js/lib/food-draft.js';
+
+test('scale photo + label photo of the same food in one go: one line, the scale weight at the label numbers', () => {
+  const scale = { ...draftFromItem({ name: 'egg whites', state: 'na', qty: 81.7, unit: 'g', grams: 81.7, estimate: false, match: { kind: 'my_food', food_id: 'f-egg' } }, [USDA_EGG_WHITE], id), fromPhoto: 'scale' };
+  const label = { ...draftFromItem({ name: 'Liquid egg whites', state: 'na', qty: 1, unit: 'serving', grams: 46, estimate: true, match: { kind: 'label', food: BOB_EVANS } }, [USDA_EGG_WHITE], id), fromPhoto: 'label' };
+  const rice = { ...draftFromItem({ name: 'white rice', state: 'cooked', qty: 150, unit: 'g', grams: 150, estimate: false, match: { kind: 'usda', food: { name: 'White rice', state: 'cooked', source: 'usda', fdc_id: 9, basis: '100g', kcal: 130, protein: 2.7, carbs: 28, fat: 0.3, serving_g: null, serving_label: null } } }, [], id), fromPhoto: 'scale' };
+  const { drafts, merged } = labelOverScale([scale, label, rice]);
+  assert.equal(drafts.length, 2);
+  assert.deepEqual(merged, ['Egg whites']);
+  const d = drafts[0];
+  assert.equal(d.src, 'label');
+  assert.equal(d.qty, 81.7); assert.equal(d.unit, 'g');
+  assert.equal(d.replaceId, 'f-egg'); // the saved food the scale line had matched becomes the labelled product
+  assert.equal(d.foodId, null);
+  near(macrosFor(d.food, d.qty, d.unit).protein, 8.88);
+  // a label photo of something that was not weighed stays its own line (1 serving)
+  const alone = labelOverScale([rice, label]);
+  assert.equal(alone.drafts.length, 2);
+  assert.deepEqual(alone.merged, []);
+});

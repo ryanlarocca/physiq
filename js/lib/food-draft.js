@@ -164,3 +164,31 @@ export function dropPlateDuplicates(drafts) {
   });
   return { drafts: kept, dropped };
 }
+
+/**
+ * Several photos in one go: when one is the scale photo of a food and another is the label of that same food, they
+ * are one line: the weight from the scale at the numbers on the label (the label wins). Before 12-6 the label photo
+ * added its own "1 serving" line, so the food was counted twice and the weighed line kept the saved food's numbers.
+ * `drafts` carry `fromPhoto: 'scale' | 'label' | 'plate'`. Returns { drafts, merged: [names] }.
+ */
+export function labelOverScale(drafts) {
+  const out = drafts.slice();
+  const merged = [];
+  for (const lab of drafts) {
+    if (lab.fromPhoto !== 'label' || !lab.food) continue;
+    const i = out.findIndex((d) => d.fromPhoto === 'scale' && d.src !== 'label' && !d.usedLabel && sameFood(d.origName || d.name, lab.origName || lab.name));
+    if (i < 0) continue;
+    const w = out[i];
+    const grams = w.food ? safeMacros(w.food, w.qty, w.unit)?.grams ?? null : (w.unit === 'g' ? w.qty : null);
+    const next = {
+      ...w, food: lab.food, src: 'label', foodId: null, replaceId: w.foodId || lab.replaceId || null, state: 'na', assumed: false,
+      estimate: false, usedLabel: true,
+    };
+    if (w.unit === 'serving' || !unitsFor(lab.food).includes(w.unit)) { next.unit = w.unit; fitAmount(next, grams); }
+    if (Number(grams) > 0 && unitsFor(lab.food).includes('g')) { next.unit = 'g'; next.qty = Number(grams); next.needsAmount = false; }
+    out[i] = next;
+    out.splice(out.indexOf(lab), 1);
+    merged.push(w.name);
+  }
+  return { drafts: out, merged };
+}

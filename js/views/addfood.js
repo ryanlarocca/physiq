@@ -6,7 +6,7 @@ import * as api from '../api.js';
 import { today, fmtDay, parseDay } from '../lib/dates.js';
 import { activeFast, endFast } from '../lib/fast.js';
 import { dayTotals, defaultAmount, sumMacros, unitsFor, withAlias, isSameFood, normPhrase, fmtQty, safeMacros, findLabelTwin, labelOnto, sameLabelProduct, amountInput, typedAmount, amountProblem, flipAmount } from '../lib/nutrition.js';
-import { draftFromItem, draftFromSavedFood, calc, logSource, tagOf, dropPlateDuplicates } from '../lib/food-draft.js';
+import { draftFromItem, draftFromSavedFood, calc, logSource, tagOf, dropPlateDuplicates, labelOverScale } from '../lib/food-draft.js';
 import { esc, fmt, sheet, toast, busy, confirmSheet } from '../ui.js';
 import { openItemEditor, perText } from './food-edit.js';
 import { createRecorder } from '../lib/recorder.js';
@@ -519,7 +519,7 @@ export function open({ day } = {}) {
             if (r.kind === 'label' && r.label && r.label.food) {
               // a label alone says nothing about the amount: one serving, marked approximate, change it on the sheet
               const d = draftFromItem({ name: r.label.food.name, state: 'na', qty: 1, unit: 'serving', grams: r.label.food.serving_g, estimate: true, match: { kind: 'label', food: r.label.food, food_id: r.label.food_id } }, all);
-              drafts.push(d);
+              drafts.push({ ...d, fromPhoto: 'label' });
               if (r.heard) heard.push(r.heard);
             } else if ((r.kind === 'scale' || r.kind === 'plate') && Array.isArray(r.items) && r.items.length) {
               const plate = r.kind === 'plate';
@@ -532,12 +532,15 @@ export function open({ day } = {}) {
           // (12-6: emptying `drafts` here also emptied `kept`, the same array, so a plate photo on its own
           // always ended in "I could not tell what that photo shows".)
           const { drafts: kept, dropped } = dropPlateDuplicates(drafts);
-          drafts.splice(0, drafts.length, ...kept.slice());
+          // The label photo and the scale photo of one food are one line: the weight, at the label's numbers.
+          const { drafts: lines, merged } = labelOverScale(kept);
+          drafts.splice(0, drafts.length, ...lines);
           if (!drafts.length) { note('I could not tell what that photo shows. Try a closer shot, or type what you ate.', true); return; }
           const kind = anyPlate ? 'plate_photo' : results.some((r) => r.kind === 'scale') ? 'scale_photo' : 'label_photo';
           openConfirm({ day: target, heard: heard.join(' · ') || null, drafts, inputKind: kind, onSaved: afterSaved });
           if (unread) toast(`${unread} photo${unread === 1 ? '' : 's'} could not be read and ${unread === 1 ? 'was' : 'were'} left out`);
           else if (dropped.length) toast(`Left out ${dropped.join(', ').toLowerCase()}: already weighed`);
+          else if (merged.length) toast(`Used the label for ${merged.join(', ').toLowerCase()}`);
         }, files.length > 1 ? `Looking at ${files.length} photos…` : 'Looking at your photo…');
       };
 
