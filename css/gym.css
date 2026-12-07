@@ -67,6 +67,15 @@
   font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums;
 }
 .step:active { transform: scale(.96); }
+.wtype { display: flex; justify-content: center; margin-top: 8px; }
+.wtype[hidden] { display: none; }
+.wtype input {
+  width: 96px; min-height: 34px; padding: 4px 10px; background: var(--card2); border: 1px solid var(--line);
+  border-radius: 10px; text-align: center; font-size: 16px; font-variant-numeric: tabular-nums; outline: none;
+  -webkit-appearance: none; appearance: none;
+}
+.wtype input:focus { border-color: var(--accent); }
+.wtype input::placeholder { color: var(--muted); }
 .more-link { margin-top: 2px; }
 .more-link::before { content: none; }
 #gDone { margin-top: 10px; }

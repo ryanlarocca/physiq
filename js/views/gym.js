@@ -4,7 +4,7 @@ import { today, fmtDay } from '../lib/dates.js';
 import { gymWeek } from '../lib/week.js';
 import {
   RESET_DAY, fmtSet, fmtNum, isBodyweight, sinceReset, sessionExercises, orderExercises, lastTime, lastSet, setsOf,
-  sessionsByDay, bestSinceReset, findDuplicate, cleanName, validateSet, validateCardio, fmtCardio,
+  sessionsByDay, bestSinceReset, findDuplicate, cleanName, validateSet, validateCardio, fmtCardio, parseNum,
 } from '../lib/gym.js';
 import { esc, sheet, toast, busy, confirmSheet } from '../ui.js';
 import * as settings from './settings.js';
@@ -172,6 +172,9 @@ function openExerciseSheet(exerciseId) {
           <select id="gW" class="wheel" aria-label="Weight in pounds"></select>
           <button class="step" data-step="${W_STEP}" aria-label="${W_STEP} pounds more">+${W_STEP}</button>
         </div>
+        <div class="wtype" id="gWType" ${bw ? 'hidden' : ''}>
+          <input id="gWT" type="text" inputmode="decimal" autocomplete="off" placeholder="Type lb" aria-label="Type an exact weight in pounds">
+        </div>
         <div class="wheel-row">
           <button class="step" data-rstep="-1" aria-label="One rep less">−1</button>
           <select id="gR" class="wheel" aria-label="Reps"></select>
@@ -196,10 +199,16 @@ function openExerciseSheet(exerciseId) {
       const paintW = () => setWheel(wSel, weight, weightOptions, ' lb');
       const paintR = () => setWheel(rSel, reps, repOptions, ' reps');
       paintW(); paintR();
-      wSel.onchange = () => { weight = wSel.value === '' ? null : Number(wSel.value); paintW(); hint.textContent = ''; };
+      // 12-7: odd weights (57.2) the 5 lb wheel cannot reach. Typing sets the weight; the wheel then carries it.
+      const wType = $('#gWT');
+      wType.addEventListener('input', () => {
+        const typed = parseNum(wType.value);
+        if (typed > 0) { weight = typed; paintW(); hint.textContent = ''; }
+      });
+      wSel.onchange = () => { weight = wSel.value === '' ? null : Number(wSel.value); wType.value = ''; paintW(); hint.textContent = ''; };
       rSel.onchange = () => { reps = rSel.value === '' ? null : Number(rSel.value); paintR(); hint.textContent = ''; };
       body.querySelectorAll('[data-step]').forEach((b) => {
-        b.onclick = () => { weight = Math.max(W_STEP, (weight || 0) + Number(b.dataset.step)); paintW(); hint.textContent = ''; };
+        b.onclick = () => { weight = Math.max(W_STEP, (weight || 0) + Number(b.dataset.step)); wType.value = ''; paintW(); hint.textContent = ''; };
       });
       body.querySelectorAll('[data-rstep]').forEach((b) => {
         b.onclick = () => { reps = Math.max(1, (reps || 0) + Number(b.dataset.rstep)); paintR(); hint.textContent = ''; };
@@ -209,6 +218,7 @@ function openExerciseSheet(exerciseId) {
         bw = !bw;
         bwBtn.setAttribute('aria-checked', String(bw));
         $('#gWRow').hidden = bw;
+        $('#gWType').hidden = bw;
       };
       $('#gMore').onclick = () => { $('#gMoreBox').hidden = false; $('#gMore').hidden = true; };
 
@@ -248,6 +258,8 @@ function openExerciseSheet(exerciseId) {
           notes: cleanName($('#gN').value) || null, is_pr: false, created_at: nowIso(),
         });
         $('#gN').value = '';
+        wType.value = '';
+        wType.blur();
         fresh = row.id;
         paint();
       };

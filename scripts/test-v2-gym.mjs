@@ -193,6 +193,23 @@ try {
   ck('deleted from inside the sheet', !!(await waitFor(async () => !(await dbSets()).some((s) => +s.weight_lbs === 125))));
   ck('list updates (one set left)', !!(await waitFor(async () => (await sheetSets()).join('|') === '120 × 10')));
   ck('open sheet still there', !!(await page.$('.sheet-layer #gSave')));
+  // 12-7: the small type box for weights the 5 lb wheel cannot reach (57.2).
+  ck('small type box under the weight wheel', !!(await page.$('.sheet-layer #gWT')));
+  await page.click('#gWT');
+  await page.type('#gWT', '57.2');
+  ck('typing 57.2 puts 57.2 on the wheel', (await wheel('#gW')) === '57.2');
+  await shot('typed-weight');
+  await sleep(650);
+  await page.click('#gSave');
+  ck('typed set in the database (57.2 × 8)', !!(await waitFor(async () => (await dbSets()).some((s) => +s.weight_lbs === 57.2 && +s.reps === 8))));
+  ck('type box cleared, wheel keeps 57.2', (await page.$eval('#gWT', (e) => e.value)) === '' && (await wheel('#gW')) === '57.2');
+  await page.click('[data-step="5"]');
+  ck('+5 from 57.2 → 62.2', (await wheel('#gW')) === '62.2');
+  await page.$$eval('.sheet-layer .aset', (els) => els[1].click());
+  await sheetUp('#eDel'); await sleep(300);
+  await page.click('#eDel');
+  ck('typed set deleted again', !!(await waitFor(async () => !(await dbSets()).some((s) => +s.weight_lbs === 57.2))));
+  ck('back to one set', !!(await waitFor(async () => (await sheetSets()).join('|') === '120 × 10')));
   await page.click('#gDone');
   await sheetGone();
   ck('session chip "120 × 10"', (await chips()).includes('120 × 10'));
