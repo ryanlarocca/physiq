@@ -8,6 +8,7 @@ import * as foodView from './views/food.js';
 import * as gymView from './views/gym.js';
 import * as progressView from './views/progress.js';
 import * as addfood from './views/addfood.js';
+import { bindViewport, fitMenu } from './ui.js';
 
 const VIEWS = { today: todayView, food: foodView, gym: gymView, progress: progressView };
 const TABS = Object.keys(VIEWS);
@@ -33,6 +34,7 @@ function show(tab) {
   document.querySelectorAll('#menu [data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
   VIEWS[tab].show();
   window.scrollTo(0, scrollAt[tab] || 0);
+  fitMenu();
 }
 
 function openAdd() {
@@ -59,6 +61,8 @@ async function startApp(user) {
   store.on('sync', updateSyncMark);
   updateSyncMark(store.state());
   $('menu').hidden = false;
+  bindViewport();
+  fitMenu();
   document.querySelectorAll('#menu [data-tab]').forEach((b) => b.addEventListener('click', () => go(b.dataset.tab)));
   $('plusBtn').addEventListener('click', openAdd);
   $('syncMark').addEventListener('click', () => store.syncNow());

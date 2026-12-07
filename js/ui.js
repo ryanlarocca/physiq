@@ -43,11 +43,38 @@ function fitLayer(layer) {
     right: 'auto', bottom: 'auto',
   });
 }
-function bindViewport() {
+// 12-7 (Ryan, at the gym): the same shift left the floating menu stuck mid-screen over the exercise list. The menu
+// keeps its normal CSS place; only while the page is shifted against what is on screen (and no keyboard is up) is it
+// pinned to the bottom of the visible area, the same way the sheets are.
+const isTyping = () => {
+  const el = document.activeElement;
+  return !!el && (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT'
+    || (el.tagName === 'INPUT' && !['button', 'checkbox', 'radio', 'file', 'submit', 'range'].includes(el.type)));
+};
+export function fitMenu() {
+  const menu = document.getElementById('menu');
+  const vv = window.visualViewport;
+  if (!menu || !vv) return;
+  menu.style.top = '';
+  menu.style.bottom = '';
+  const visibleBottom = vv.offsetTop + vv.height;
+  const shifted = vv.offsetTop > 2 || Math.abs(window.innerHeight - visibleBottom) > 2;
+  if (!shifted || isTyping() || vv.scale > 1.01) return;
+  const cs = getComputedStyle(menu);
+  const gap = parseFloat(cs.bottom) || 26;
+  const h = menu.offsetHeight || parseFloat(cs.height) || 66;
+  menu.style.top = `${Math.round(visibleBottom - gap - h)}px`;
+  menu.style.bottom = 'auto';
+}
+export function bindViewport() {
   if (vvBound || !window.visualViewport) return;
   vvBound = true;
   const vv = window.visualViewport;
-  const fitAll = () => { for (const l of layers) fitLayer(l); };
+  const fitAll = () => { for (const l of layers) fitLayer(l); fitMenu(); };
+  // Keyboard or picker closing: re-check once the iPhone has finished moving the page back (or failed to).
+  document.addEventListener('focusout', () => { setTimeout(fitAll, 120); setTimeout(fitAll, 450); });
+  document.addEventListener('focusin', () => setTimeout(fitAll, 120));
+  window.addEventListener('scroll', fitMenu, { passive: true });
   vv.addEventListener('resize', fitAll);
   vv.addEventListener('scroll', fitAll);
   window.addEventListener('orientationchange', () => setTimeout(fitAll, 300));
