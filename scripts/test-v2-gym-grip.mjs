@@ -150,6 +150,21 @@ try {
   ck('Gym page chips show the grip', chipText.includes('BW × 7 · Biceps') && chipText.includes('BW × 6 · Open') && chipText.includes('BW × 5 · Open biceps'));
   await shot('3-gym-page');
 
+  console.log('[3b] Curls get Freestyle / Isolated');
+  await addEx('Barbell Curl');
+  const curlBtns = () => page.$$eval('.sheet-layer #gGrip [data-grip]', (els) => els.map((e) => `${e.textContent}${e.classList.contains('on') ? '*' : ''}`));
+  ck('two style buttons', (await curlBtns()).join('|') === 'Freestyle|Isolated');
+  ck('heading says Style', (await text('.sheet-layer .grip-lbl')) === 'Style');
+  await pick('#gW', 50); await pick('#gR', 10);
+  await page.click('.sheet-layer #gGrip [data-grip="isolated"]');
+  await sleep(700);
+  await page.click('#gSave');
+  ck('curl set saved 50 x 10 isolated', !!(await waitFor(async () => (await dbSets()).some((x) => x.grip === 'isolated' && +x.weight_lbs === 50 && +x.reps === 10))));
+  ck('best line says Isolated', !!(await waitFor(async () => /Isolated\s*50 × 10/.test(await text('.sheet-layer #gInfo')))));
+  await shot('4-curl-style');
+  await page.keyboard.press('Escape');
+  await sheetGone();
+
   console.log('[4] Other exercises have no grip buttons');
   await addEx('Dips');
   ck('no grip buttons on Dips', !(await page.$('.sheet-layer #gGrip')));

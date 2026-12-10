@@ -5,7 +5,7 @@ import { gymWeek } from '../lib/week.js';
 import {
   RESET_DAY, fmtSet, fmtNum, isBodyweight, sinceReset, sessionExercises, orderExercises, lastTime, lastSet, setsOf,
   sessionsByDay, bestSinceReset, findDuplicate, cleanName, validateSet, validateCardio, fmtCardio, parseNum,
-  GRIPS, hasGrips, gripOf, gripLabel, fmtSetGrip, bestByGrip,
+  variantsFor, gripOf, gripLabel, fmtSetGrip, bestByGrip,
 } from '../lib/gym.js';
 import { esc, sheet, toast, busy, confirmSheet } from '../ui.js';
 import * as settings from './settings.js';
@@ -120,10 +120,10 @@ function validDay(v) {
   return /^\d{4}-\d{2}-\d{2}$/.test(v) && v >= RESET_DAY && v <= today();
 }
 
-// Grip buttons (pull-ups). One can be on; tapping the one that's on turns it off (grip not set).
-function gripRow(id, current) {
-  return `<div class="grip-box"><div class="grip-lbl">Grip</div>
-    <div class="seg grip-seg" id="${id}" role="group" aria-label="Grip">${GRIPS.map((g) => `<button type="button" data-grip="${g.key}" class="${g.key === current ? 'on' : ''}" aria-pressed="${g.key === current}">${esc(g.label)}</button>`).join('')}</div></div>`;
+// Variation buttons (pull-up grip, curl style). One can be on; tapping the one that's on turns it off.
+function gripRow(id, current, kind) {
+  return `<div class="grip-box"><div class="grip-lbl">${esc(kind.name)}</div>
+    <div class="seg grip-seg" id="${id}" role="group" aria-label="${esc(kind.name)}">${kind.options.map((g) => `<button type="button" data-grip="${g.key}" class="${g.key === current ? 'on' : ''}" aria-pressed="${g.key === current}">${esc(g.label)}</button>`).join('')}</div></div>`;
 }
 
 /** Wire a gripRow: calls onPick(key | null) and repaints the buttons. */
@@ -185,8 +185,9 @@ function openExerciseSheet(exerciseId) {
       let bw = prefill ? isBodyweight(prefill) : false;
       let weight = prefill && !bw ? Number(prefill.weight_lbs) : null;
       let reps = prefill ? Number(prefill.reps) : null;
-      const grips = hasGrips(exercise);
-      let grip = grips && prefill && gripOf(prefill.grip) ? prefill.grip : null;
+      const kind = variantsFor(exercise);
+      const grips = !!kind;
+      let grip = grips && prefill && kind.options.some((o) => o.key === prefill.grip) ? prefill.grip : null;
       body.innerHTML = `
         <div class="last" id="gLast"></div>
         <div id="gToday" class="aset-list"></div>
@@ -205,7 +206,7 @@ function openExerciseSheet(exerciseId) {
           <select id="gR" class="wheel" aria-label="Reps"></select>
           <button class="step" data-rstep="1" aria-label="One rep more">+1</button>
         </div>
-        ${grips ? gripRow('gGrip', grip) : ''}
+        ${grips ? gripRow('gGrip', grip, kind) : ''}
         <button class="link more-link" id="gMore">Different day or a note</button>
         <div id="gMoreBox" hidden>
           ${dateField('gD', day0)}
@@ -261,7 +262,7 @@ function openExerciseSheet(exerciseId) {
         $('#gLast').innerHTML = lastLine(exerciseId, day);
       };
       const info = $('#gInfo');
-      const paint = () => { paintSets(); info.innerHTML = exerciseInfo(exerciseId, grips); };
+      const paint = () => { paintSets(); info.innerHTML = exerciseInfo(exerciseId, kind); };
       paint();
       dayIn.addEventListener('change', paintSets);
       unsub = store.on('change', (changed) => { if (changed.has('gym_sets')) paint(); });
@@ -297,14 +298,14 @@ function openExerciseSheet(exerciseId) {
   });
 }
 
-function exerciseInfo(exerciseId, grips = false) {
+function exerciseInfo(exerciseId, kind = null) {
   const all = sets();
   const lines = [];
-  const byGrip = grips ? bestByGrip(all, exerciseId) : [];
+  const byGrip = kind ? bestByGrip(all, exerciseId) : [];
   if (byGrip.some((g) => g.grip)) {
-    // Pull-ups with grips: one line per grip (a biceps-grip 7 and an open-grip 7 are different lifts).
+    // One line per grip / style (a biceps-grip 7 and an open-grip 7 are different lifts).
     for (const { grip, best } of byGrip) {
-      const name = grip ? gripLabel(grip) : 'Grip not set';
+      const name = grip ? gripLabel(grip) : kind.none;
       const both = best.weighted && best.bodyweight;
       if (best.weighted) lines.push([both ? `${name}, weighted` : name, fmtSet(best.weighted)]);
       if (best.bodyweight) lines.push([both ? `${name}, bodyweight` : name, fmtSet(best.bodyweight)]);
@@ -330,7 +331,8 @@ function openSetSheet({ set }) {
   if (!set) return;
   const exercise = exById(set.exercise_id);
   const bwStart = isBodyweight(set);
-  const grips = hasGrips(exercise);
+  const kind = variantsFor(exercise);
+  const grips = !!kind;
   let grip = gripOf(set.grip) ? set.grip : null;
   sheet({
     title: exercise ? exercise.name : 'Set',
@@ -344,7 +346,7 @@ function openSetSheet({ set }) {
           <div class="field-row"><label for="eR">Reps</label>
             <input id="eR" class="field" type="text" inputmode="decimal" autocomplete="off" value="${esc(fmtNum(set.reps))}"></div>
         </div>
-        ${grips ? gripRow('eGrip', grip) : ''}
+        ${grips ? gripRow('eGrip', grip, kind) : ''}
         ${dateField('eD', set.date)}
         ${field('eN', 'Note (optional)', `type="text" autocomplete="off" maxlength="200" value="${esc(set.notes || '')}"`)}
         <p class="hint err" id="eHint"></p>

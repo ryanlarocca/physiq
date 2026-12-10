@@ -13,16 +13,26 @@ export function fmtSet(set) {
   return `${isBodyweight(set) ? 'BW' : fmtNum(set.weight_lbs)} × ${fmtNum(set.reps)}`;
 }
 
-// Grips (Ryan 2026-12-10): which grip a pull-up set used. Stored in gym_sets.grip (null = not set).
-// Only pull-up / chin-up exercises show the grip buttons.
+// Set variations (Ryan 2026-12-10), stored per set in gym_sets.grip (null = not set). The column is
+// named for the first kind (pull-up grips); curls store their style in it too.
 export const GRIPS = [
   { key: 'biceps', label: 'Biceps grip', short: 'Biceps' },
   { key: 'open', label: 'Open grip', short: 'Open' },
   { key: 'open_biceps', label: 'Open biceps grip', short: 'Open biceps' },
 ];
-const GRIP_EXERCISE = /\b(?:pull|chin)[\s-]?ups?\b/i;
-export const hasGrips = (exercise) => !!exercise && GRIP_EXERCISE.test(String(exercise.name || ''));
-export const gripOf = (key) => GRIPS.find((g) => g.key === key) || null;
+export const CURL_STYLES = [
+  { key: 'freestyle', label: 'Freestyle', short: 'Freestyle' },
+  { key: 'isolated', label: 'Isolated', short: 'Isolated' },
+];
+const KINDS = [
+  { name: 'Grip', none: 'Grip not set', options: GRIPS, test: (n) => /\b(?:pull|chin)[\s-]?ups?\b/i.test(n) },
+  { name: 'Style', none: 'Style not set', options: CURL_STYLES, test: (n) => /\bcurls?\b/i.test(n) && !/\b(?:leg|hamstring)\b/i.test(n) },
+];
+const ALL_OPTIONS = KINDS.flatMap((k) => k.options);
+/** The variation buttons an exercise gets ({ name, none, options }), or null. */
+export const variantsFor = (exercise) => (exercise ? KINDS.find((k) => k.test(String(exercise.name || ''))) || null : null);
+export const hasGrips = (exercise) => !!variantsFor(exercise) && variantsFor(exercise).options === GRIPS;
+export const gripOf = (key) => ALL_OPTIONS.find((g) => g.key === key) || null;
 export const gripLabel = (key) => (gripOf(key) ? gripOf(key).label : '');
 
 /** fmtSet plus the grip, short: "BW × 7 · Biceps". Sets with no grip read like fmtSet. */
@@ -73,7 +83,7 @@ export function bestOf(sets) {
 export const bestSinceReset = (sets, exerciseId) => bestOf(setsOf(sets, exerciseId));
 
 /**
- * Best since the reset, one entry per grip used, in GRIPS order; sets with no grip come last
+ * Best since the reset, one entry per variation used (grip / style), in option order; sets with none come last
  * (grip null). [{ grip, best: { weighted, bodyweight } }]
  */
 export function bestByGrip(sets, exerciseId) {
@@ -83,7 +93,7 @@ export function bestByGrip(sets, exerciseId) {
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(s);
   }
-  return [...GRIPS.map((g) => g.key), null]
+  return [...ALL_OPTIONS.map((g) => g.key), null]
     .filter((k) => groups.has(k))
     .map((k) => ({ grip: k, best: bestOf(groups.get(k)) }));
 }

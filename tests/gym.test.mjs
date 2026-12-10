@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   RESET_DAY, fmtSet, fmtNum, isBodyweight, e1rm, bestOf, bestSinceReset, lastTime, lastSet, sessionsByDay,
   sessionExercises, orderExercises, findDuplicate, validateSet, validateCardio, fmtCardio, sinceReset, daySummarySet,
-  GRIPS, hasGrips, gripLabel, fmtSetGrip, bestByGrip,
+  GRIPS, hasGrips, gripLabel, fmtSetGrip, bestByGrip, variantsFor,
 } from '../js/lib/gym.js';
 
 const set = (exercise_id, date, w, reps, created_at) => ({ id: `${exercise_id}${date}${w}${reps}`, exercise_id, date, weight_lbs: w, reps, created_at });
@@ -160,4 +160,20 @@ test('grips: best since the reset is kept per grip, no-grip sets last', () => {
   assert.equal(b[0].best.bodyweight.id, '4');
   assert.equal(b[1].best.bodyweight.id, '3');
   assert.equal(b[2].best.bodyweight.id, '2');
+});
+
+test('curl style: curls (not leg curls) get Freestyle / Isolated; pull-ups keep grips', () => {
+  assert.deepEqual(variantsFor({ name: 'Barbell Curl' }).options.map((o) => o.key), ['freestyle', 'isolated']);
+  assert.equal(variantsFor({ name: 'Barbell Curl' }).name, 'Style');
+  assert.equal(variantsFor({ name: 'Hammer Curls' }).name, 'Style');
+  assert.equal(variantsFor({ name: 'Leg Curl' }), null);
+  assert.equal(variantsFor({ name: 'Pull-ups' }).name, 'Grip');
+  assert.equal(variantsFor({ name: 'Bench Press' }), null);
+  assert.equal(hasGrips({ name: 'Barbell Curl' }), false);
+  assert.equal(fmtSetGrip({ weight_lbs: 50, reps: 10, grip: 'isolated' }), '50 × 10 · Isolated');
+  const s = [
+    { id: 'a', exercise_id: 'c', date: '2026-12-10', weight_lbs: 50, reps: 10, grip: 'isolated' },
+    { id: 'b', exercise_id: 'c', date: '2026-12-04', weight_lbs: 50, reps: 8, grip: 'freestyle' },
+  ];
+  assert.deepEqual(bestByGrip(s, 'c').map((g) => [g.grip, g.best.weighted.id]), [['freestyle', 'b'], ['isolated', 'a']]);
 });
