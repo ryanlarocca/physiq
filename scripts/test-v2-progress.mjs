@@ -288,7 +288,10 @@ try {
   await page.click(`.pg-row[data-ex="${PULL}"]`);
   await page.waitForSelector('#exChart svg');
   await sleep(450);
-  ck('bodyweight exercise charts reps', (await page.$eval('.sheet', (el) => el.innerText)).includes('10 reps'));
+  // 12-10: pull-ups chart body weight that day + added weight as an est. 1RM (Dec 5 has no weigh-in -> Dec 4's)
+  const pullBest = Math.max(...[['2026-12-04', 8], ['2026-12-05', 10], ['2026-12-06', 9]].map(([d, r]) => T.oneRepMax(T.bodyWeightOn(weights, d), r)));
+  const pullText = await page.$eval('.sheet', (el) => el.innerText);
+  ck(`pull-ups chart body weight + reps (best ${Math.round(pullBest)} lb est. 1RM)`, pullText.includes('body weight that day') && pullText.includes(`${Math.round(pullBest)} lb est. 1RM`) && pullText.includes('lb moved'));
   await page.keyboard.press('Escape');
 
   // re-render only on relevant changes

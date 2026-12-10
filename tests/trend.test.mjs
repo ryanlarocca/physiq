@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   SINCE_DAY, buildSeries, cropSeries, availableRanges, rangeStart, rangeChange, perWeek, pace, weekAverages, streak,
-  weekStarts, bucketFrom, calorieWeeks, gymWeeks, targetChanges, bestByDay, xDomain, dayNum,
+  weekStarts, bucketFrom, calorieWeeks, gymWeeks, targetChanges, bestByDay, bodyWeightOn, xDomain, dayNum,
 } from '../js/lib/trend.js';
 import { addDays } from '../js/lib/dates.js';
 import { niceDomain, dayTicks } from '../js/lib/chart.js';
@@ -228,4 +228,29 @@ test('x domain and chart helpers', () => {
   assert.deepEqual(dayTicks(0, 44, 4), [0, 15, 29, 44]);
   assert.deepEqual(dayTicks(7, 7, 4), [7]);
   assert.deepEqual(dayTicks(0, 6, 4), [0, 2, 4, 6]);
+});
+
+test('body weight on a day: latest weigh-in on or before, else the first after', () => {
+  const w = [{ date: '2026-12-01', weight: 196.4 }, { date: '2026-12-04', weight: 199.4 }, { date: '2026-12-10', weight: 200.6 }];
+  assert.equal(bodyWeightOn(w, '2026-12-07'), 199.4);
+  assert.equal(bodyWeightOn(w, '2026-12-10'), 200.6);
+  assert.equal(bodyWeightOn([{ date: '2026-12-05', weight: 198 }], '2026-12-02'), 198);
+  assert.equal(bodyWeightOn([], '2026-12-02'), null);
+});
+
+test('bodyweight lifts with a body weight: est. 1RM of body + added weight (load mode)', () => {
+  const bodyLoad = (day) => (day === '2026-12-10' ? 200 : 190);
+  const b = bestByDay([
+    { date: '2026-12-10', weight_lbs: 0, reps: 7 },
+    { date: '2026-12-10', weight_lbs: 0, reps: 6 },
+    { date: '2026-12-17', weight_lbs: 0, reps: 8 },
+    { date: '2026-12-17', weight_lbs: 25, reps: 3 },
+  ], { bodyLoad });
+  assert.equal(b.mode, 'load');
+  assert.equal(b.days[0].value.toFixed(2), (200 * (1 + 7 / 30)).toFixed(2));
+  assert.equal(b.days[0].load, 200);
+  // 190 x 8 = 240.67 vs (190 + 25) x 3 = 236.5 -> the 8-rep set wins
+  assert.equal(b.days[1].set.reps, 8);
+  // no body weight known -> plain reps, as before
+  assert.equal(bestByDay([{ date: '2026-12-10', weight_lbs: 0, reps: 7 }], { bodyLoad: () => null }).mode, 'bodyweight');
 });

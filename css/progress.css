@@ -61,3 +61,4 @@
 .ch-cur-line { stroke: var(--text); opacity: .45; stroke-width: 1; }
 .ch-cur-dot { fill: var(--text); stroke: var(--card); stroke-width: 1.5; }
 .ch-cur-trend { fill: var(--accent); stroke: var(--card); stroke-width: 2; }
+.pg-variant { margin-top: 4px; }

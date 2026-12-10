@@ -78,7 +78,9 @@ try {
   await page.evaluateOnNewDocument((k, v, off) => {
     if (!localStorage.getItem(k)) localStorage.setItem(k, v);
     const RD = Date;
-    const shift = off * 86400000;
+    let shift = off * 86400000;
+    // Tests log sets far faster than a person; each log moves the clock 6 s so the double-tap question stays out of the way.
+    window.__advanceClock = (ms) => { shift += ms; };
     class D extends RD {
       constructor(...a) { if (a.length === 0) super(RD.now() + shift); else super(...a); }
       static now() { return RD.now() + shift; }
@@ -87,6 +89,7 @@ try {
   }, 'sb-physiq-session', JSON.stringify(session), OFFSET_DAYS);
 
   const text = (sel) => page.$eval(sel, (el) => el.textContent);
+  const advance = (ms = 6000) => page.evaluate((x) => window.__advanceClock(x), ms);
   const setVal = async (sel, v) => { await page.click(sel, { clickCount: 3 }); await page.keyboard.press('Backspace'); if (v) await page.type(sel, v); };
   const setDate = (sel, v) => page.$eval(sel, (el, x) => { el.value = x; el.dispatchEvent(new Event('change', { bubbles: true })); }, v);
   const pick = (sel, v) => page.$eval(sel, (el, x) => { el.value = String(x); el.dispatchEvent(new Event('change', { bubbles: true })); }, v);
@@ -105,7 +108,7 @@ try {
   await page.goto(`${URL}#gym`, { waitUntil: 'networkidle2' });
   await waitFor(() => page.$eval('#view-gym', (el) => !el.hidden && el.querySelector('h1')));
   const addEx = async (name) => {
-    await page.click('[data-act="addex"]'); await page.waitForSelector('#aName'); await sleep(300);
+    await page.$eval('[data-act="addex"]', (b) => b.click()); await page.waitForSelector('#aName'); await sleep(300); // the menu bar can cover it
     await page.type('#aName', name); await page.click('#aSave'); await sheetUp('#gSave'); await sleep(300);
   };
   await addEx('Pull-ups');
@@ -117,20 +120,20 @@ try {
   await page.click('.sheet-layer #gGrip [data-grip="biceps"]');
   ck('tapping Biceps turns it on', (await gripBtns()).join('|') === 'Biceps grip*|Open grip|Open biceps grip');
   await shot('1-grip-picked');
-  await page.click('#gSave');
+  await advance(); await page.click('#gSave');
   ck('set 1 saved with grip biceps', !!(await waitFor(async () => { const s = (await dbSets()).filter((x) => x.exercise_id === pu.id); return s.length === 1 && s[0].grip === 'biceps' && +s[0].weight_lbs === 0 && +s[0].reps === 7; })));
   ck('grip stays on for the next set', (await gripBtns()).join('|') === 'Biceps grip*|Open grip|Open biceps grip');
   ck('set list shows "Biceps grip"', !!(await waitFor(async () => (await page.$$eval('.sheet-layer .aset .note', (els) => els.map((e) => e.textContent))).includes('Biceps grip'))));
   await sleep(700); // the Log button ignores a second tap within 600 ms
   await page.click('.sheet-layer #gGrip [data-grip="open"]');
   await pick('#gR', 6);
-  await page.click('#gSave');
+  await advance(); await page.click('#gSave');
   ck('set 2 saved with grip open', !!(await waitFor(async () => (await dbSets()).some((x) => x.exercise_id === pu.id && x.grip === 'open' && +x.reps === 6))));
   await page.click('.sheet-layer #gGrip [data-grip="open"]');
   ck('tapping the lit one turns it off', (await gripBtns()).join('|') === 'Biceps grip|Open grip|Open biceps grip');
   await pick('#gR', 5);
   await sleep(700);
-  await page.click('#gSave');
+  await advance(); await page.click('#gSave');
   ck('set 3 saved with no grip', !!(await waitFor(async () => (await dbSets()).some((x) => x.exercise_id === pu.id && x.grip === null && +x.reps === 5))));
   const best = await waitFor(async () => { const t = await text('.sheet-layer #gInfo'); return t.includes('Grip not set') ? t : null; });
   ck('best since Dec 1 is per grip', !!best && /Biceps grip\s*BW × 7/.test(best) && /Open grip\s*BW × 6/.test(best) && /Grip not set\s*BW × 5/.test(best));
@@ -158,18 +161,59 @@ try {
   await pick('#gW', 50); await pick('#gR', 10);
   await page.click('.sheet-layer #gGrip [data-grip="isolated"]');
   await sleep(700);
-  await page.click('#gSave');
+  await advance(); await page.click('#gSave');
   ck('curl set saved 50 x 10 isolated', !!(await waitFor(async () => (await dbSets()).some((x) => x.grip === 'isolated' && +x.weight_lbs === 50 && +x.reps === 10))));
   ck('best line says Isolated', !!(await waitFor(async () => /Isolated\s*50 × 10/.test(await text('.sheet-layer #gInfo')))));
   await shot('4-curl-style');
   await page.keyboard.press('Escape');
   await sheetGone();
 
+  console.log('[3c] A second set seconds after the last asks first');
+  await addEx('Bench Press');
+  await pick('#gW', 135); await pick('#gR', 8);
+  await advance(); await page.click('#gSave');
+  await waitFor(async () => (await dbSets()).some((x) => +x.weight_lbs === 135));
+  await sleep(700);
+  await page.click('#gSave');
+  const ask = await waitFor(async () => { const t = await text('.sheet-layer:last-child'); return /You logged 135 × 8 \d+ seconds? ago\. Log another set\?/.test(t) ? t : null; });
+  ck('double tap asks "Log another set?"', !!ask);
+  await shot('5-double-tap');
+  await page.$eval('.sheet-layer:last-child [data-no]', (b) => b.click());
+  await sleep(500);
+  ck('Cancel → still one bench set', (await dbSets()).filter((x) => +x.weight_lbs === 135).length === 1);
+  await advance(); await page.click('#gSave'); // a real next set, 6 s later: no question
+  ck('a set 6 s later logs without asking', !!(await waitFor(async () => (await dbSets()).filter((x) => +x.weight_lbs === 135).length === 2)));
+  await sleep(700);
+  await page.click('#gSave');
+  await waitFor(() => page.$('.sheet-layer:last-child [data-ok]'));
+  await page.$eval('.sheet-layer:last-child [data-ok]', (b) => b.click());
+  ck('Log it → the extra set is saved', !!(await waitFor(async () => (await dbSets()).filter((x) => +x.weight_lbs === 135).length === 3)));
+  await sleep(400);
+  await page.keyboard.press('Escape');
+  await sheetGone();
+
   console.log('[4] Other exercises have no grip buttons');
   await addEx('Dips');
   ck('no grip buttons on Dips', !(await page.$('.sheet-layer #gGrip')));
-  await page.click('#gBw'); await pick('#gR', 10); await page.click('#gSave');
+  await page.click('#gBw'); await pick('#gR', 10); await advance(); await page.click('#gSave');
   ck('Dips set saved with grip null', !!(await waitFor(async () => (await dbSets()).some((x) => x.grip === null && +x.reps === 10))));
+
+  console.log('[5] Progress charts one grip at a time');
+  await page.keyboard.press('Escape');
+  await sheetGone();
+  await page.$eval('[data-tab="progress"]', (b) => b.click());
+  await waitFor(() => page.$(`.pg-row[data-ex="${pu.id}"]`));
+  ck('Progress shows sets logged this session (no reload)', !!(await page.$(`.pg-row[data-ex="${pu.id}"]`)));
+  await page.$eval(`.pg-row[data-ex="${pu.id}"]`, (b) => b.click());
+  await waitFor(() => page.$('#exChart svg'));
+  await sleep(450);
+  const varBtns = await page.$$eval('#exVar [data-g]', (els) => els.map((e) => `${e.textContent}${e.classList.contains('on') ? '*' : ''}`));
+  ck('picker lists the grips used; latest set\'s grip is picked', varBtns.join('|') === 'Biceps grip|Open grip|Open biceps grip*');
+  await page.$eval('#exVar [data-g="0"]', (b) => b.click());
+  await sleep(300);
+  const bt = await page.$eval('.sheet', (el) => el.innerText);
+  ck('Biceps grip view shows only biceps-grip sets', /Best since December 1 · Biceps grip/i.test(bt) && bt.includes('BW × 7 · Biceps') && !bt.includes('BW × 6 · Open'));
+  await page.screenshot({ path: `${SHOTS}/7-progress-grip.png` });
 
   const real = errors.filter((e) => !/favicon|net::ERR|Failed to load resource/i.test(e));
   if (real.length) console.log('    page errors:', real);

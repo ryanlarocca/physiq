@@ -205,22 +205,41 @@ export function targetChanges(history) {
 /** Estimated one-rep max (Epley). */
 export const oneRepMax = (weight, reps) => Number(weight) * (1 + Number(reps) / 30);
 
+/** Body weight on a day: the latest weigh-in on or before it, else the first one after; null if none. */
+export function bodyWeightOn(weights, day) {
+  let before = null;
+  let after = null;
+  for (const w of weights || []) {
+    const v = Number(w.weight);
+    if (!(v > 0)) continue;
+    if (w.date <= day) { if (!before || w.date > before.date) before = w; }
+    else if (!after || w.date < after.date) after = w;
+  }
+  const hit = before || after;
+  return hit ? Number(hit.weight) : null;
+}
+
 /**
  * Best set of each day for one exercise, oldest first, from sets on or after SINCE_DAY only.
  * Weighted exercises (any set with weight > 0): estimated 1RM over the weighted sets, with the set
  * that produced it. Bodyweight exercises (every set weight 0): most reps.
- * -> { mode: 'weighted' | 'bodyweight', days: [{ day, value, set }] }
+ * Bodyweight lifts (pull-ups, dips — opts.bodyLoad given, Ryan 2026-12-10): the load is his body
+ * weight that day plus any added weight, so every set counts as weighted ('load').
+ * -> { mode: 'weighted' | 'bodyweight' | 'load', days: [{ day, value, set, load? }] }
  */
-export function bestByDay(sets) {
+export function bestByDay(sets, opts = {}) {
   const rows = (sets || []).filter((s) => s.date >= SINCE_DAY && Number(s.reps) > 0);
-  const weighted = rows.some((s) => Number(s.weight_lbs) > 0);
+  const bodyLoad = typeof opts.bodyLoad === 'function' ? opts.bodyLoad : null;
+  const loaded = !!bodyLoad && rows.length > 0 && rows.every((s) => bodyLoad(s.date) > 0);
+  const weighted = !loaded && rows.some((s) => Number(s.weight_lbs) > 0);
   const best = new Map();
   for (const s of rows) {
     const w = Number(s.weight_lbs) || 0;
     if (weighted && !(w > 0)) continue;
-    const value = weighted ? oneRepMax(w, s.reps) : Number(s.reps);
+    const load = loaded ? bodyLoad(s.date) + w : null;
+    const value = loaded ? oneRepMax(load, s.reps) : weighted ? oneRepMax(w, s.reps) : Number(s.reps);
     const cur = best.get(s.date);
-    if (!cur || value > cur.value) best.set(s.date, { day: s.date, value, set: s });
+    if (!cur || value > cur.value) best.set(s.date, { day: s.date, value, set: s, ...(loaded ? { load } : {}) });
   }
-  return { mode: weighted ? 'weighted' : 'bodyweight', days: [...best.values()].sort((a, b) => (a.day < b.day ? -1 : 1)) };
+  return { mode: loaded ? 'load' : weighted ? 'weighted' : 'bodyweight', days: [...best.values()].sort((a, b) => (a.day < b.day ? -1 : 1)) };
 }

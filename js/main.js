@@ -56,7 +56,9 @@ async function startApp(user) {
   await store.init(user);
   for (const t of TABS) VIEWS[t].mount($(`view-${t}`));
   store.on('change', (changed) => {
-    for (const t of TABS) if (!$(`view-${t}`).hidden) VIEWS[t].refresh(changed);
+    // Progress is told even while hidden: it only marks itself to redraw on its next show (12-10: sets
+    // logged on the Gym page didn't reach Progress until the app reloaded).
+    for (const t of TABS) if (!$(`view-${t}`).hidden || t === 'progress') VIEWS[t].refresh(changed);
   });
   store.on('sync', updateSyncMark);
   updateSyncMark(store.state());

@@ -31,6 +31,8 @@ const KINDS = [
 const ALL_OPTIONS = KINDS.flatMap((k) => k.options);
 /** The variation buttons an exercise gets ({ name, none, options }), or null. */
 export const variantsFor = (exercise) => (exercise ? KINDS.find((k) => k.test(String(exercise.name || ''))) || null : null);
+/** Lifts where he moves his own body (pull-ups, chin-ups, dips, push-ups): a set's weight is ADDED weight. */
+export const isBodyweightLift = (exercise) => !!exercise && /\b(?:pull|chin|push)[\s-]?ups?\b|\bdips?\b/i.test(String(exercise.name || ''));
 export const hasGrips = (exercise) => !!variantsFor(exercise) && variantsFor(exercise).options === GRIPS;
 export const gripOf = (key) => ALL_OPTIONS.find((g) => g.key === key) || null;
 export const gripLabel = (key) => (gripOf(key) ? gripOf(key).label : '');

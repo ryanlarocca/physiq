@@ -147,6 +147,9 @@ const setExtra = (s) => [gripLabel(s.grip), s.notes].filter(Boolean).join(' · '
 // reps are the iPhone's own spin wheels (native <select>), with −/+ buttons for the usual one-step change.
 const W_STEP = 5;
 const LOG_GUARD_MS = 600;
+// A second set on the same exercise this soon after the last one is almost always a double tap (his
+// data had two, 1.7 s apart): ask before saving it. (Ryan 2026-12-10)
+const DOUBLE_TAP_MS = 5000;
 
 function weightOptions(current) {
   const top = Math.max(600, Math.ceil(((Number(current) || 0) + 100) / W_STEP) * W_STEP);
@@ -272,14 +275,25 @@ function openExerciseSheet(exerciseId) {
       });
 
       let lastTap = 0;
-      btn.onclick = () => {
+      let asking = false;
+      btn.onclick = async () => {
         const t = Date.now();
-        if (t - lastTap < LOG_GUARD_MS) return;
+        if (t - lastTap < LOG_GUARD_MS || asking) return;
         const v = validateSet({ weight: weight == null ? '' : weight, reps: reps == null ? '' : reps, bodyweight: bw });
         const day = dayIn.value;
         if (v.error) { hint.textContent = v.error.replace('Enter the reps, like 10', 'Pick the reps').replace(/^Enter the weight.*/, 'Pick the weight (or switch on Bodyweight)'); return; }
         if (!validDay(day)) { hint.textContent = 'Pick a day from Dec 1 up to today'; return; }
         lastTap = t;
+        const prev = setsOf(sets(), exerciseId).filter((s) => s.created_at && s.date === day).sort((a, b) => (a.created_at < b.created_at ? -1 : 1)).pop();
+        const ago = prev ? Date.now() - Date.parse(prev.created_at) : Infinity;
+        if (ago >= 0 && ago < DOUBLE_TAP_MS) {
+          asking = true;
+          const secs = Math.max(1, Math.round(ago / 1000));
+          const again = await confirmSheet(`You logged ${fmtSetGrip(prev)} ${secs} ${secs === 1 ? 'second' : 'seconds'} ago. Log another set?`, 'Log it');
+          asking = false;
+          lastTap = Date.now();
+          if (!again) return;
+        }
         hint.textContent = '';
         const row = store.put('gym_sets', {
           exercise_id: exerciseId, date: day, weight_lbs: v.weight, reps: v.reps, grip: grips ? grip : null,

@@ -78,7 +78,9 @@ try {
   await page.evaluateOnNewDocument((k, v, off) => {
     if (!localStorage.getItem(k)) localStorage.setItem(k, v);
     const RD = Date;
-    const shift = off * 86400000;
+    let shift = off * 86400000;
+    // Tests log sets far faster than a person; each log moves the clock 6 s so the double-tap question stays out of the way.
+    window.__advanceClock = (ms) => { shift += ms; };
     class D extends RD {
       constructor(...a) { if (a.length === 0) super(RD.now() + shift); else super(...a); }
       static now() { return RD.now() + shift; }
@@ -87,6 +89,7 @@ try {
   }, 'sb-physiq-session', JSON.stringify(session), OFFSET_DAYS);
 
   const text = (sel) => page.$eval(sel, (el) => el.textContent);
+  const advance = (ms = 6000) => page.evaluate((x) => window.__advanceClock(x), ms);
   const setVal = async (sel, v) => { await page.click(sel, { clickCount: 3 }); await page.keyboard.press('Backspace'); if (v) await page.type(sel, v); };
   const setDate = (sel, v) => page.$eval(sel, (el, x) => { el.value = x; el.dispatchEvent(new Event('change', { bubbles: true })); }, v);
   const pick = (sel, v) => page.$eval(sel, (el, x) => { el.value = String(x); el.dispatchEvent(new Event('change', { bubbles: true })); }, v);
@@ -122,10 +125,10 @@ try {
 
   ck('new exercise: nothing picked yet', (await wheel('#gW')) === '' && (await wheel('#gR')) === '');
   ck('button says "Log set 1"', (await logLabel()) === 'Log set 1');
-  await page.click('#gSave');
+  await advance(); await page.click('#gSave');
   ck('nothing picked → asks for reps', !!(await waitFor(async () => (await text('#gHint')) === 'Pick the reps')));
   await pick('#gR', 10);
-  await page.click('#gSave');
+  await advance(); await page.click('#gSave');
   ck('no weight → asks for weight', !!(await waitFor(async () => (await text('#gHint')).startsWith('Pick the weight'))));
   ck('nothing saved yet', (await dbSets()).length === 0);
   await pick('#gW', 115);
@@ -133,7 +136,7 @@ try {
   ck('day + note hidden at first', await page.$eval('#gMoreBox', (e) => e.hidden));
   await page.click('#gMore');
   await setDate('#gD', PAST);
-  await page.click('#gSave');
+  await advance(); await page.click('#gSave');
 
   console.log('[4] Past-day set');
   ck('past-day set row (115 x 10)', !!(await waitFor(async () => { const s = (await dbSets())[0]; return s && s.date === PAST && +s.weight_lbs === 115 && +s.reps === 10 && s.is_pr === false && s.exercise_id === ex1.id; })));
@@ -171,14 +174,14 @@ try {
   await page.$eval('.sheet-body', (el) => { el.scrollTop = 0; });
   await page.click('[data-step="5"]');
   ck('+5 → 120', (await wheel('#gW')) === '120');
-  await page.click('#gSave');
+  await advance(); await page.click('#gSave');
   ck('set today in the database', !!(await waitFor(async () => (await dbSets()).some((s) => s.date === TODAY && +s.weight_lbs === 120 && +s.reps === 10))));
   ck('next set filled in from the one just logged', (await wheel('#gW')) === '120' && (await wheel('#gR')) === '10');
   await page.click('[data-step="5"]'); await page.click('[data-step="5"]'); await page.click('[data-step="-5"]');
   await page.click('[data-rstep="-1"]'); await page.click('[data-rstep="-1"]');
   ck('+5 +5 −5 and −1 −1 → 125 × 8', (await wheel('#gW')) === '125' && (await wheel('#gR')) === '8');
   await sleep(650);
-  await page.click('#gSave');
+  await advance(); await page.click('#gSave');
   ck('second set in the database (125 × 8)', !!(await waitFor(async () => (await dbSets()).some((s) => s.date === TODAY && +s.weight_lbs === 125 && +s.reps === 8))));
   ck('sheet lists both sets in order', (await sheetSets()).join('|') === '120 × 10|125 × 8');
   ck('"Log set 3"', (await logLabel()) === 'Log set 3');
@@ -200,7 +203,7 @@ try {
   ck('typing 57.2 puts 57.2 on the wheel', (await wheel('#gW')) === '57.2');
   await shot('typed-weight');
   await sleep(650);
-  await page.click('#gSave');
+  await advance(); await page.click('#gSave');
   ck('typed set in the database (57.2 × 8)', !!(await waitFor(async () => (await dbSets()).some((s) => +s.weight_lbs === 57.2 && +s.reps === 8))));
   ck('type box cleared, wheel keeps 57.2', (await page.$eval('#gWT', (e) => e.value)) === '' && (await wheel('#gW')) === '57.2');
   await page.click('[data-step="5"]');
@@ -225,15 +228,15 @@ try {
   await page.click('#gBw');
   ck('weight field hides on Bodyweight', await page.$eval('#gWRow', (e) => e.hidden));
   await pick('#gR', 12);
-  await page.click('#gSave');
+  await advance(); await page.click('#gSave');
   const dips = (await waitFor(async () => (await q('gym_exercises')).find((e) => e.name === 'Dips')));
   ck('bodyweight set stored with weight 0', !!(await waitFor(async () => (await dbSets()).some((s) => s.exercise_id === dips.id && +s.weight_lbs === 0 && +s.reps === 12 && s.date === TODAY))));
   ck('sheet shows "BW × 12"', !!(await waitFor(async () => (await sheetSets()).join('|') === 'BW × 12')));
   await sleep(650);
-  await page.click('#gSave');
+  await advance(); await page.click('#gSave');
   ck('Log again = same set (BW × 12 twice)', !!(await waitFor(async () => (await dbSets()).filter((s) => s.exercise_id === dips.id).length === 2)));
   await sleep(650);
-  await page.$eval('#gSave', (b) => { b.click(); b.click(); });
+  await advance(); await page.$eval('#gSave', (b) => { b.click(); b.click(); });
   await sleep(1200);
   ck('two instant taps on Log make one set', (await dbSets()).filter((s) => s.exercise_id === dips.id).length === 3);
   await page.$$eval('.sheet-layer .aset', (els) => els[2].click());
@@ -304,7 +307,7 @@ try {
   await page.click(`[data-act="log"][data-ex="${ex1.id}"]`);
   await sheetUp('#gSave'); await sleep(300);
   await pick('#gW', 130); await pick('#gR', 5);
-  await page.$eval('#gSave', (b) => { b.click(); b.click(); });
+  await advance(); await page.$eval('#gSave', (b) => { b.click(); b.click(); });
   await sleep(300);
   await page.click('#gDone');
   await sheetGone();
@@ -317,7 +320,7 @@ try {
   await page.click(`[data-act="log"][data-ex="${ex1.id}"]`);
   await sheetUp('#gSave'); await sleep(300);
   await pick('#gW', 135); await pick('#gR', 3);
-  await page.click('#gSave');
+  await advance(); await page.click('#gSave');
   ck('offline: listed in the sheet at once', !!(await waitFor(async () => (await sheetSets()).includes('135 × 3'))));
   await page.click('#gDone');
   await sheetGone();
