@@ -8,6 +8,7 @@ import * as foodView from './views/food.js';
 import * as gymView from './views/gym.js';
 import * as progressView from './views/progress.js';
 import * as addfood from './views/addfood.js';
+import * as checkin from './views/checkin.js';
 import { bindViewport, fitMenu } from './ui.js';
 
 const VIEWS = { today: todayView, food: foodView, gym: gymView, progress: progressView };
@@ -70,6 +71,8 @@ async function startApp(user) {
   $('syncMark').addEventListener('click', () => store.syncNow());
   window.addEventListener('hashchange', () => { const t = location.hash.slice(1); if (TABS.includes(t) && t !== current) show(t); });
   go(location.hash.slice(1));
+  // Thursday check-in pop-up: once on a check-in Thursday, after the page has painted.
+  setTimeout(() => checkin.maybePrompt(), 1200);
 }
 
 function showSignIn() {
@@ -98,7 +101,7 @@ const isTextBox = (el) => el && (el.tagName === 'TEXTAREA' || (el.tagName === 'I
 
 function wire() {
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') store.wake();
+    if (document.visibilityState === 'visible') { store.wake(); if (started) setTimeout(() => checkin.maybePrompt(), 800); }
     else clearTypingHistory();
   });
   document.addEventListener('focusout', (e) => {

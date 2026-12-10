@@ -7,8 +7,9 @@ import * as settings from './settings.js';
 import * as T from '../lib/trend.js';
 import { lineChart, barChart, attachScrub, niceDomain, dayTicks } from '../lib/chart.js';
 import { exerciseCard, openExercise, EXERCISE_TABLES } from './progress-exercises.js';
+import * as checkin from './checkin.js';
 
-const RELEVANT = ['weights', 'settings', 'target_history', 'food_log', 'gym_sets', 'gym_cardio', 'gym_days', ...EXERCISE_TABLES];
+const RELEVANT = ['weights', 'settings', 'target_history', 'food_log', 'gym_sets', 'gym_cardio', 'gym_days', ...EXERCISE_TABLES, ...checkin.CHECKIN_TABLES];
 const GEAR = '<svg viewBox="0 0 24 24"><path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.4"/><circle cx="8" cy="16" r="2.4"/></svg>';
 const MIN_TREND_DAYS = 3; // weigh-in days needed before any trend is shown
 const WEEKS_SHOWN = 8;
@@ -21,6 +22,7 @@ let range = 'All';
 let selectedDay = null; // the day last read on the weight chart
 let logAll = false;
 let exAll = false;
+let ciAll = false;
 let dirty = false;
 let renderedDay = null;
 let renderedWidth = 0;
@@ -260,7 +262,7 @@ function render() {
   root.innerHTML = `<div class="view-head">
       <div><div class="eyebrow">Since December 1</div><h1>Progress</h1></div>
       <button class="gear" data-act="settings" aria-label="Settings">${GEAR}</button>
-    </div>${w.html}${caloriesCard(s, day, width)}${gymCard(s, day, width)}${logCard()}${exerciseCard(exAll)}`;
+    </div>${w.html}${checkin.progressCard(ciAll)}${caloriesCard(s, day, width)}${gymCard(s, day, width)}${logCard()}${exerciseCard(exAll)}`;
   w.wire();
   requestAnimationFrame(() => { if (root) root.style.minHeight = ''; });
 }
@@ -275,6 +277,8 @@ function onClick(e) {
   const b = e.target.closest('[data-act]');
   if (!b || b.disabled) return;
   const act = b.dataset.act;
+  if (act === 'ci-more' || act === 'ci-fewer') { ciAll = act === 'ci-more'; return render(); }
+  if (act.startsWith('ci-') && checkin.handle(b)) return;
   if (act === 'settings') return settings.open();
   if (act === 'more-log' || act === 'fewer-log') { logAll = act === 'more-log'; return render(); }
   if (act === 'more-ex' || act === 'fewer-ex') { exAll = act === 'more-ex'; return render(); }

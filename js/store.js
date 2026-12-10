@@ -35,6 +35,9 @@ const TABLES = {
   gym_cardio: { remote: 'gym_cardio', key: 'id', conflict: 'id', id: true, win: 'date', order: 'date' },
   gym_days: { remote: 'gym_days', key: 'day', conflict: 'user_id,day', win: 'day', order: 'day' },
   fasts: { remote: 'fasts', key: 'id', conflict: 'id', id: true, order: 'started_at' },
+  // Thursday check-in (12-10): few rows, so all of them are fetched (no window).
+  measurements: { remote: 'body_measurements', key: 'day', conflict: 'user_id,day', order: 'day' },
+  progress_photos: { remote: 'progress_photos', key: 'id', conflict: 'id', id: true, order: 'day' },
 };
 
 export const SETTINGS_DEFAULTS = {
@@ -66,6 +69,7 @@ export function createStore(deps) {
   const version = {};
   const listeners = { change: new Set(), sync: new Set() };
   const dirty = new Set();
+  const neverSaved = new Set();
   let persistChain = Promise.resolve();
   let persistQueued = false;
   let lastSyncKey = '';
@@ -369,6 +373,9 @@ export function createStore(deps) {
         }
       }
       if (!failed) {
+        // Save the tables this phone had never saved, even when empty, so the next open does not fetch again.
+        for (const t of neverSaved) if (!changed.has(t)) persistCache([t]);
+        neverSaved.clear();
         lastReconcile = now();
         lastError = outbox.length ? lastError : null;
         persistMeta();
@@ -392,11 +399,13 @@ export function createStore(deps) {
     outbox = [];
     lastReconcile = 0;
     let stuck = meta === STUCK;
+    neverSaved.clear();
     if (!stuck && meta && meta.userId === userId) {
       for (const t of Object.keys(TABLES)) {
         const rows = await read(`cache:${t}`);
         if (rows === STUCK) { stuck = true; break; }
         if (Array.isArray(rows)) data[t] = uniqueByKey(t, rows);
+        else neverSaved.add(t);
       }
       const box = stuck ? null : await read('outbox');
       if (box === STUCK) stuck = true;
@@ -420,12 +429,14 @@ export function createStore(deps) {
     } else {
       await reset();
       userId = user.id;
+      for (const t of Object.keys(TABLES)) neverSaved.add(t); // the first sync saves every table, empty ones too
       await persistMeta();
     }
     emitChange(Object.keys(TABLES));
     emitSync();
     if (outbox.length) syncNow();
-    if (!lastReconcile || now() - lastReconcile >= RECONCILE_EVERY_MS) reconcile();
+    // A table this phone has never saved (new in this version) is fetched now, not up to 5 minutes later.
+    if (!lastReconcile || now() - lastReconcile >= RECONCILE_EVERY_MS || neverSaved.size) reconcile();
   }
 
   /** The app came back to the front (or the network came back). */

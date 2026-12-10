@@ -1,15 +1,15 @@
 // Physiq 2.0 service worker. Bump VERSION on every deploy: Settings shows it and a new value is what
 // makes phones pick up the new files.
-const VERSION = '2.0.21';
+const VERSION = '2.0.22';
 const CACHE = `physiq-${VERSION}`; // never 'physiq-v2-…': that prefix belonged to the old /v2/ address
 const PRECACHE = [
   './', './index.html', './manifest.json', './css/app.css', './css/food.css', './css/gym.css', './css/progress.css',
   './vendor/supabase.js', './icons/icon-192.png', './icons/icon-512.png',
   './js/main.js', './js/config.js', './js/auth.js', './js/store.js', './js/ui.js', './js/api.js',
   './js/lib/dates.js', './js/lib/week.js', './js/lib/fast.js', './js/lib/nutrition.js', './js/lib/food-draft.js', './js/lib/recorder.js',
-  './js/lib/gym.js', './js/lib/trend.js', './js/lib/chart.js', './js/lib/report.js',
+  './js/lib/gym.js', './js/lib/trend.js', './js/lib/chart.js', './js/lib/report.js', './js/lib/checkin.js',
   './js/views/today.js', './js/views/settings.js', './js/views/food.js', './js/views/addfood.js', './js/views/food-edit.js',
-  './js/views/gym.js', './js/views/progress.js', './js/views/progress-exercises.js',
+  './js/views/gym.js', './js/views/progress.js', './js/views/progress-exercises.js', './js/views/checkin.js',
 ];
 const HTML_TIMEOUT_MS = 2500;
 

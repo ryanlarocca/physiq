@@ -7,8 +7,9 @@ import { activeFast, startFast, endFast, elapsedText } from '../lib/fast.js';
 import { esc, fmt, sheet, toast, busy } from '../ui.js';
 import * as settings from './settings.js';
 import { go } from '../main.js';
+import * as checkin from './checkin.js';
 
-const RELEVANT = ['weights', 'settings', 'food_log', 'gym_sets', 'gym_cardio', 'gym_days', 'fasts'];
+const RELEVANT = ['weights', 'settings', 'food_log', 'gym_sets', 'gym_cardio', 'gym_days', 'fasts', ...checkin.CHECKIN_TABLES];
 const GEAR = '<svg viewBox="0 0 24 24"><path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.4"/><circle cx="8" cy="16" r="2.4"/></svg>';
 const CHECK = '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 
@@ -130,7 +131,7 @@ function render() {
       <div><div class="eyebrow">${esc(fmtDay(day, 'long'))}</div><h1>Today</h1></div>
       <button class="gear" data-act="settings" aria-label="Settings">${GEAR}</button>
     </div>
-    ${weightCard(s)}${foodCard(s, day)}${gymCard(s, day)}
+    ${weightCard(s)}${checkin.todayCard(day)}${foodCard(s, day)}${gymCard(s, day)}
     <div class="two">${fastCard()}${smokeCard(s, day)}</div>`;
 }
 
@@ -138,6 +139,7 @@ function onClick(e) {
   const b = e.target.closest('[data-act]');
   if (!b || b.disabled) return;
   const act = b.dataset.act;
+  if (act.startsWith('ci-') && checkin.handle(b)) return;
   if (act === 'settings') return settings.open();
   if (act === 'food') return go('food');
   if (act === 'weight') return openWeightSheet();

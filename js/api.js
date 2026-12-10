@@ -106,8 +106,14 @@ export function health() {
 
 /** Downscaled JPEG as base64 (no data: prefix): at most 1568 px on the long side, quality ~0.85. */
 export async function prepareImage(file) {
+  const { blob, width: w, height: h } = await jpegBlob(file, MAX_SIDE, JPEG_QUALITY);
+  return { base64: await blobToBase64(blob), mimeType: 'image/jpeg', width: w, height: h };
+}
+
+/** A photo re-drawn as a JPEG Blob, at most maxSide px on the long side (turned upright; camera data such as GPS is dropped). */
+export async function jpegBlob(file, maxSide, quality) {
   const bitmap = await loadBitmap(file);
-  const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
+  const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
   const w = Math.max(1, Math.round(bitmap.width * scale));
   const h = Math.max(1, Math.round(bitmap.height * scale));
   const canvas = document.createElement('canvas');
@@ -118,9 +124,9 @@ export async function prepareImage(file) {
   ctx.fillRect(0, 0, w, h);
   ctx.drawImage(bitmap, 0, 0, w, h);
   if (bitmap.close) bitmap.close();
-  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', JPEG_QUALITY));
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
   if (!blob) throw new ApiError('bad-request', 'Could not read that photo. Try another one.');
-  return { base64: await blobToBase64(blob), mimeType: 'image/jpeg', width: w, height: h };
+  return { blob, width: w, height: h };
 }
 
 async function loadBitmap(file) {

@@ -62,3 +62,27 @@
 .ch-cur-dot { fill: var(--text); stroke: var(--card); stroke-width: 1.5; }
 .ch-cur-trend { fill: var(--accent); stroke: var(--card); stroke-width: 2; }
 .pg-variant { margin-top: 4px; }
+
+/* ---------- Thursday check-in (Today card, pop-up, Progress card, photo sheets) ---------- */
+.ci-items { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.ci-item {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 14px 6px 8px;
+  border-radius: 999px; background: var(--card2); font-weight: 600; font-size: 15px;
+}
+.ci-item i { width: 26px; height: 26px; flex: none; border-radius: 50%; border: 2px solid var(--line); display: flex; align-items: center; justify-content: center; }
+.ci-item svg { width: 15px; height: 15px; stroke: var(--ink); fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.ci-item.done { background: var(--soft); color: var(--accent); }
+.ci-item.done i { background: var(--accent); border-color: var(--accent); }
+.ci-item small { font-weight: 500; color: var(--muted); margin-left: 6px; font-variant-numeric: tabular-nums; }
+.ci-item.done small { color: var(--accent); opacity: .8; }
+.ci-foot { margin-top: 10px; font-size: 14px; }
+.ci-pop { margin-top: 14px; }
+.ci-links { display: inline-flex; align-items: center; }
+.ci-links .link { font-size: 15px; }
+.ci-prow { cursor: default; }
+.ci-add { display: flex; gap: 10px; margin-top: 14px; }
+.ci-add .btn { flex: 1; }
+.ci-preview { display: block; width: 100%; max-height: 42vh; object-fit: contain; border-radius: 14px; background: var(--card2); margin: 6px 0 12px; }
+.ci-pose { margin-top: 4px; }
+.ci-view { min-height: 120px; display: flex; align-items: center; justify-content: center; }
+.ci-full { display: block; width: 100%; max-height: 64vh; object-fit: contain; border-radius: 14px; background: var(--card2); }

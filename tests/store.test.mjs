@@ -350,6 +350,9 @@ test('a request that hangs is given up after 10 s, so later syncs still go out (
 });
 
 test('phone storage that never answers: the app opens from the server and leaves the saved copy alone', async (t) => {
+  // Earlier tests' stores may still be saving in the background. If one finishes after the clock is faked, Node's fake
+  // clearTimeout gets a real timer and drops the first fake one (this test's own 3 s limit). Let them finish first.
+  await new Promise((r) => setTimeout(r, 100));
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const server = fakeServer();
   server.rows('weight_entries').push({ id: 'w1', user_id: 'u1', date: '2026-12-03', weight: 198.8, updated_at: '2026-12-03T15:00:00Z' });
@@ -367,4 +370,31 @@ test('phone storage that never answers: the app opens from the server and leaves
   assert.equal(server.rows('weight_entries').length, 2);
   assert.deepEqual(sets, []);
   store.stop();
+});
+
+test('a table new in this version is fetched at open, even right after a reconcile; then saved so the next open is quiet (12-10)', async () => {
+  const a = setup();
+  await a.store.init(user);
+  await a.store.reconcile();
+  await a.store.settled();
+  a.store.stop();
+  // simulate the previous version: it never saved the check-in tables on this phone
+  a.storage.m.delete('physiq:v2:cache:progress_photos');
+  a.storage.m.delete('physiq:v2:cache:measurements');
+  a.server.rows('progress_photos').push({ id: 'p1', user_id: 'u1', day: '2026-12-01', pose: 'front', path: 'u1/x.jpg' });
+  a.server.log.length = 0;
+  const b = setup({ server: a.server, storage: a.storage, seed: 'b', t: T0 + 60 * 1000 }); // 1 minute later
+  await b.store.init(user);
+  await new Promise((r) => setTimeout(r, 30)); // only init's own reconcile may run
+  await b.store.settled();
+  assert.equal(b.store.all('progress_photos').length, 1, 'fetched at once, not 5 minutes later');
+  assert.ok(a.storage.m.has('physiq:v2:cache:measurements'), 'an empty new table is saved too');
+  b.store.stop();
+  a.server.log.length = 0;
+  const c = setup({ server: a.server, storage: a.storage, seed: 'c', t: T0 + 2 * 60 * 1000 });
+  await c.store.init(user);
+  await c.store.settled();
+  assert.equal(reads(a.server).length, 0, 'next open inside 5 minutes makes no requests');
+  assert.equal(c.store.all('progress_photos').length, 1);
+  c.store.stop();
 });

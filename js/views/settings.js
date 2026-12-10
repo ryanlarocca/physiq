@@ -47,7 +47,7 @@ function toCsv(rows) {
 }
 
 async function exportData() {
-  const names = ['weights', 'food_log', 'foods', 'gym_sets', 'gym_cardio', 'gym_exercises', 'gym_days', 'fasts', 'target_history'];
+  const names = ['weights', 'food_log', 'foods', 'gym_sets', 'gym_cardio', 'gym_exercises', 'gym_days', 'fasts', 'target_history', 'measurements', 'progress_photos'];
   const files = names.filter((n) => store.all(n).length)
     .map((n) => new File([toCsv(store.all(n))], `physiq-${n}-${today()}.csv`, { type: 'text/csv' }));
   if (!files.length) { toast('Nothing to export yet'); return; }
