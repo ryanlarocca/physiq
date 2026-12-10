@@ -5,7 +5,7 @@ import { gymWeek } from '../lib/week.js';
 import {
   RESET_DAY, fmtSet, fmtNum, isBodyweight, sinceReset, sessionExercises, orderExercises, lastTime, lastSet, setsOf,
   sessionsByDay, bestSinceReset, findDuplicate, cleanName, validateSet, validateCardio, fmtCardio, parseNum,
-  variantsFor, gripOf, gripLabel, fmtSetGrip, bestByGrip,
+  variantsFor, gripOf, gripLabel, fmtSetGrip, bestByGrip, SPLITS, splitOf, splitFromName, pickSplit,
 } from '../lib/gym.js';
 import { esc, sheet, toast, busy, confirmSheet } from '../ui.js';
 import * as settings from './settings.js';
@@ -15,6 +15,9 @@ const GEAR = '<svg viewBox="0 0 24 24"><path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><
 
 let root = null;
 let renderedDay = null;
+// Push / Pull / Legs tab he tapped today (null = the app picks; see pickSplit).
+let pickedTab = null;
+let pickedDay = null;
 
 export function mount(el) {
   root = el;
@@ -65,9 +68,24 @@ function sessionCard(day) {
   return `<div class="card"><div class="lbl">Today’s session</div>${lifts}${cards}</div>`;
 }
 
-function exerciseRows() {
+function currentTab(day) {
+  if (pickedTab && pickedDay === day) return pickedTab;
+  return pickSplit({ exercises: exercises(), sets: sets(), day });
+}
+
+function chooseTab(key) {
+  pickedTab = key;
+  pickedDay = today();
+}
+
+function splitTabs(tab) {
+  const tabs = [...SPLITS, ...(exercises().some((e) => !splitOf(e)) ? [{ key: 'other', label: 'Other' }] : [])];
+  return `<div class="seg split-tabs" role="tablist" aria-label="Push, pull or legs">${tabs.map((t) => `<button type="button" role="tab" data-act="split" data-split="${t.key}" class="${t.key === tab ? 'on' : ''}" aria-selected="${t.key === tab}">${t.label}</button>`).join('')}</div>`;
+}
+
+function exerciseRows(tab) {
   const all = sets();
-  return orderExercises(exercises(), all).map((e) => {
+  return orderExercises(exercises(), all).filter((e) => (splitOf(e) || 'other') === tab).map((e) => {
     const last = lastSet(all, e.id);
     const sub = last ? `Last: ${esc(fmtSetGrip(last))} · ${esc(fmtDay(last.date, 'short'))}` : 'No sets yet';
     return `<button class="ex row exrow" data-act="log" data-ex="${esc(e.id)}">
@@ -81,15 +99,18 @@ function render() {
   renderedDay = day;
   const goal = Number(store.one('settings').gym_goal) || 3;
   const wk = gymWeek({ sets: sets(), cardio: cardio(), gymDays: store.all('gym_days'), day });
-  const rows = exerciseRows();
+  const tab = currentTab(day);
+  const rows = exerciseRows(tab);
+  const tabName = (SPLITS.find((t) => t.key === tab) || { label: 'Other' }).label;
   root.innerHTML = `
     <div class="view-head">
       <div><div class="eyebrow">${wk.count} of ${goal} this week</div><h1>Gym</h1></div>
       <button class="gear" data-act="settings" aria-label="Settings">${GEAR}</button>
     </div>
     ${sessionCard(day)}
-    ${rows ? `<div class="card exlist">${rows}</div>`
-      : '<div class="card"><p class="empty">No exercises yet. Add your first one to start logging.</p></div>'}
+    ${exercises().length
+    ? `<div class="card exlist">${splitTabs(tab)}${rows || `<p class="empty">No ${esc(tabName)} exercises yet.</p>`}</div>`
+    : '<div class="card"><p class="empty">No exercises yet. Add your first one to start logging.</p></div>'}
     <div class="gym-actions">
       <button class="btn" data-act="addex">+ Add exercise</button>
       <button class="btn ghost" data-act="addcardio">+ Cardio</button>
@@ -102,6 +123,7 @@ function onClick(e) {
   if (!b || b.disabled) return;
   const { act, ex, id } = b.dataset;
   if (act === 'settings') return settings.open();
+  if (act === 'split') { chooseTab(b.dataset.split); return render(); }
   if (act === 'log') return openExerciseSheet(ex);
   if (act === 'editset') return openSetSheet({ set: sets().find((s) => s.id === id) });
   if (act === 'addex') return openAddExercise();
@@ -137,6 +159,22 @@ function wireGrip(box, getCurrent, onPick) {
   box.querySelectorAll('[data-grip]').forEach((b) => {
     b.onclick = () => { onPick(b.dataset.grip === getCurrent() ? null : b.dataset.grip); paint(); };
   });
+}
+
+// Push / Pull / Legs picker for Add exercise and Rename. `auto` = what the name says (null = it doesn't).
+function splitRow(id, current) {
+  return `<div class="grip-box"><div class="grip-lbl">Day</div>
+    <div class="seg grip-seg" id="${id}" role="group" aria-label="Push, pull or legs">${SPLITS.map((g) => `<button type="button" data-split="${g.key}" class="${g.key === current ? 'on' : ''}" aria-pressed="${g.key === current}">${g.label}</button>`).join('')}</div></div>`;
+}
+
+function wireSplit(box, getCurrent, onPick) {
+  const paint = () => box.querySelectorAll('[data-split]').forEach((b) => {
+    const on = b.dataset.split === getCurrent();
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+  box.querySelectorAll('[data-split]').forEach((b) => { b.onclick = () => { onPick(b.dataset.split); paint(); }; });
+  return paint;
 }
 
 /** What shows after a set in the lists: its grip, then its note. */
@@ -219,7 +257,7 @@ function openExerciseSheet(exerciseId) {
         <button class="btn wide" id="gSave">Log set</button>
         <button class="btn ghost wide" id="gDone">Done</button>
         <div id="gInfo"></div>
-        <div class="ex-tools"><button class="link" id="gRename">Rename</button><button class="link danger-link" id="gDelete">Delete exercise</button></div>`;
+        <div class="ex-tools"><button class="link" id="gRename">Rename or move</button><button class="link danger-link" id="gDelete">Delete exercise</button></div>`;
       const $ = (sel) => body.querySelector(sel);
       const wSel = $('#gW');
       const rSel = $('#gR');
@@ -411,19 +449,29 @@ function openAddExercise() {
     title: 'Add exercise',
     render(body, close) {
       body.innerHTML = `${field('aName', 'Name', 'type="text" autocomplete="off" autocapitalize="words" maxlength="60" placeholder="Incline DB Press"')}
+        ${splitRow('aSplit', null)}
         <p class="hint err" id="aHint"></p>
         <button class="btn wide" id="aSave">Add exercise</button>`;
       const input = body.querySelector('#aName');
       const hint = body.querySelector('#aHint');
+      // The name picks the group as he types; a tap overrides it.
+      let picked = null;
+      const group = () => picked || splitFromName(input.value);
+      const paintSplit = wireSplit(body.querySelector('#aSplit'), group, (k) => { picked = k; hint.textContent = ''; });
+      input.addEventListener('input', paintSplit);
       let done = false;
       const btn = body.querySelector('#aSave');
       const save = () => {
         if (done) return;
         const problem = nameProblem(input.value);
         if (problem) { hint.textContent = problem; return; }
+        const g = group();
+        if (!g) { hint.textContent = 'Pick Push, Pull or Legs'; return; }
         done = true;
         busy(btn, Promise.resolve().then(() => {
-          const row = store.put('gym_exercises', { name: cleanName(input.value), category: 'strength', created_at: nowIso() });
+          const split = g === splitFromName(input.value) ? null : g;
+          chooseTab(g); // before the put: the put redraws the list
+          const row = store.put('gym_exercises', { name: cleanName(input.value), category: 'strength', split, created_at: nowIso() });
           close();
           setTimeout(() => openExerciseSheet(row.id), 240);
         }));
@@ -439,22 +487,28 @@ function openRename(exerciseId) {
   const exercise = exById(exerciseId);
   if (!exercise) return;
   sheet({
-    title: 'Rename exercise',
+    title: 'Edit exercise',
     render(body, close) {
       body.innerHTML = `${field('rName', 'Name', `type="text" autocomplete="off" autocapitalize="words" maxlength="60" value="${esc(exercise.name)}"`)}
+        ${splitRow('rSplit', splitOf(exercise))}
         <p class="hint err" id="rHint"></p>
         <button class="btn wide" id="rSave">Save</button>`;
       const input = body.querySelector('#rName');
       const hint = body.querySelector('#rHint');
+      let picked = splitOf(exercise);
+      wireSplit(body.querySelector('#rSplit'), () => picked, (k) => { picked = k; hint.textContent = ''; });
       let done = false;
       const btn = body.querySelector('#rSave');
       const save = () => {
         if (done) return;
         const problem = nameProblem(input.value, exerciseId);
         if (problem) { hint.textContent = problem; return; }
+        const g = picked || splitFromName(input.value);
+        if (!g) { hint.textContent = 'Pick Push, Pull or Legs'; return; }
         done = true;
         busy(btn, Promise.resolve().then(() => {
-          store.put('gym_exercises', { ...exercise, name: cleanName(input.value) });
+          chooseTab(g); // before the put: the put redraws the list
+          store.put('gym_exercises', { ...exercise, name: cleanName(input.value), split: g === splitFromName(input.value) ? null : g });
           close();
           toast('Renamed');
         }));

@@ -31,6 +31,56 @@ const KINDS = [
 const ALL_OPTIONS = KINDS.flatMap((k) => k.options);
 /** The variation buttons an exercise gets ({ name, none, options }), or null. */
 export const variantsFor = (exercise) => (exercise ? KINDS.find((k) => k.test(String(exercise.name || ''))) || null : null);
+// Push / Pull / Legs (Ryan 2026-12-10): the Gym exercise list is split by day type. The group comes
+// from the exercise's name; gym_exercises.split (push | pull | legs) is set only when he picks a
+// different one by hand. Checked in this order: legs, push, pull ("Leg Press" is legs, "Triceps Rope
+// Pulldown" is push).
+export const SPLITS = [{ key: 'push', label: 'Push' }, { key: 'pull', label: 'Pull' }, { key: 'legs', label: 'Legs' }];
+const LEGS_RE = /\b(?:squats?|legs?|lunges?|deadlifts?|rdls?|calf|calves|hip thrusts?|glutes?|hamstrings?|quads?|step[\s-]?ups?)\b/i;
+const PUSH_RE = /\b(?:triceps?|bench|press(?:es)?|fly|flys|flyes|flies|dips?|push[\s-]?ups?|chest|shoulders?|lateral raises?|overhead|skull[\s-]?crushers?)\b/i;
+const PULL_RE = /\b(?:pull[\s-]?ups?|pull[\s-]?downs?|rows?|curls?|chin[\s-]?ups?|lats?|shrugs?|face pulls?|rear delts?|back)\b/i;
+
+/** Push / pull / legs from a name, or null when the name doesn't say. */
+export function splitFromName(name) {
+  const n = String(name || '');
+  if (LEGS_RE.test(n)) return 'legs';
+  if (PUSH_RE.test(n)) return 'push';
+  if (PULL_RE.test(n)) return 'pull';
+  return null;
+}
+
+/** An exercise's group: the one he picked, else from its name, else null. */
+export function splitOf(exercise) {
+  if (!exercise) return null;
+  if (SPLITS.some((g) => g.key === exercise.split)) return exercise.split;
+  return splitFromName(exercise.name);
+}
+
+/**
+ * Which tab the Gym list opens on: the group of the first exercise he logged today; before any set
+ * today, the group trained longest ago (never trained counts as longest), which is the next day of a
+ * push / pull / legs rotation.
+ */
+export function pickSplit({ exercises, sets, day }) {
+  for (const { exercise } of sessionExercises(sets, exercises, day)) {
+    const k = splitOf(exercise);
+    if (k) return k;
+  }
+  const byId = new Map(exercises.map((e) => [e.id, e]));
+  const last = new Map();
+  for (const s of sinceReset(sets)) {
+    if (s.date >= day) continue;
+    const k = splitOf(byId.get(s.exercise_id));
+    if (k && (!last.has(k) || s.date > last.get(k))) last.set(k, s.date);
+  }
+  let best = null;
+  for (const { key } of SPLITS) {
+    const d = last.get(key) || '';
+    if (!best || d < best.d) best = { key, d };
+  }
+  return best.key;
+}
+
 /** Lifts where he moves his own body (pull-ups, chin-ups, dips, push-ups): a set's weight is ADDED weight. */
 export const isBodyweightLift = (exercise) => !!exercise && /\b(?:pull|chin|push)[\s-]?ups?\b|\bdips?\b/i.test(String(exercise.name || ''));
 export const hasGrips = (exercise) => !!variantsFor(exercise) && variantsFor(exercise).options === GRIPS;

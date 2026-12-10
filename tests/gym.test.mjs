@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   RESET_DAY, fmtSet, fmtNum, isBodyweight, e1rm, bestOf, bestSinceReset, lastTime, lastSet, sessionsByDay,
   sessionExercises, orderExercises, findDuplicate, validateSet, validateCardio, fmtCardio, sinceReset, daySummarySet,
-  GRIPS, hasGrips, gripLabel, fmtSetGrip, bestByGrip, variantsFor,
+  GRIPS, hasGrips, gripLabel, fmtSetGrip, bestByGrip, variantsFor, splitFromName, splitOf, pickSplit,
 } from '../js/lib/gym.js';
 
 const set = (exercise_id, date, w, reps, created_at) => ({ id: `${exercise_id}${date}${w}${reps}`, exercise_id, date, weight_lbs: w, reps, created_at });
@@ -176,4 +176,31 @@ test('curl style: curls (not leg curls) get Freestyle / Isolated; pull-ups keep 
     { id: 'b', exercise_id: 'c', date: '2026-12-04', weight_lbs: 50, reps: 8, grip: 'freestyle' },
   ];
   assert.deepEqual(bestByGrip(s, 'c').map((g) => [g.grip, g.best.weighted.id]), [['freestyle', 'b'], ['isolated', 'a']]);
+});
+
+test('push / pull / legs: his 17 exercises all land in the right group from their names', () => {
+  const want = {
+    push: ['Bench Press', 'Incline DB Press', 'Incline machine press', 'Machine flys', 'Dips', 'Shoulder Barbell Press', 'Triceps Rope Pulldown'],
+    pull: ['Pull-ups', 'Lat Pulldown', 'Machine Rows', 'DB Rows', 'Corner Barbell Rows', 'Wire Rows', 'Barbell Curl'],
+    legs: ['Barbell Squat', 'Machine Leg Press', 'Deadlift'],
+  };
+  for (const [k, names] of Object.entries(want)) for (const n of names) assert.equal(splitFromName(n), k, n);
+  assert.equal(splitFromName('Leg Curl'), 'legs');
+  assert.equal(splitFromName('Farmer Walk'), null);
+  assert.equal(splitOf({ name: 'Farmer Walk', split: 'pull' }), 'pull');
+  assert.equal(splitOf({ name: 'Deadlift', split: 'pull' }), 'pull');
+  assert.equal(splitOf({ name: 'Deadlift', split: 'nonsense' }), 'legs');
+});
+
+test('push / pull / legs: opens on today\'s group, else the one trained longest ago', () => {
+  const ex = [{ id: 'b', name: 'Bench Press' }, { id: 'p', name: 'Pull-ups' }, { id: 's', name: 'Barbell Squat' }];
+  const s = [
+    { exercise_id: 'b', date: '2026-12-07', weight_lbs: 135, reps: 8 },
+    { exercise_id: 's', date: '2026-12-09', weight_lbs: 185, reps: 5 },
+    { exercise_id: 'p', date: '2026-12-10', weight_lbs: 0, reps: 7 },
+  ];
+  assert.equal(pickSplit({ exercises: ex, sets: s, day: '2026-12-10' }), 'pull'); // logged pull today
+  assert.equal(pickSplit({ exercises: ex, sets: s, day: '2026-12-11' }), 'push'); // push was longest ago
+  assert.equal(pickSplit({ exercises: ex, sets: [], day: '2026-12-11' }), 'push'); // nothing yet → first
+  assert.equal(pickSplit({ exercises: ex, sets: s.slice(0, 1), day: '2026-12-11' }), 'pull'); // never-trained first
 });
