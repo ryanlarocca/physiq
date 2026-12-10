@@ -1,0 +1,174 @@
+// Physiq Gym: pull-up grip buttons (2026-12-10). Static server + headless Chrome + a throwaway Supabase user.
+// Usage: node scripts/test-v2-gym-grip.mjs      Screenshots go to /tmp/physiq-v2-shots/gym-grip/
+// The browser clock runs 3 days ahead of the real one so there are past days (after the 2026-12-01 reset) to log on.
+import { createRequire } from 'node:module';
+import http from 'node:http';
+import { readFileSync, existsSync, mkdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join, extname } from 'node:path';
+import { PROJECT_URL, getApiKeys, sql } from './sb.mjs';
+
+const require = createRequire('/opt/homebrew/lib/node_modules/');
+const puppeteer = require('puppeteer');
+const V2_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
+const SHOTS = '/tmp/physiq-v2-shots/gym-grip';
+const PORT = 8763;
+const OFFSET_DAYS = 3;
+const MIME = { '.html': 'text/html', '.js': 'application/javascript', '.mjs': 'application/javascript', '.json': 'application/json', '.css': 'text/css', '.png': 'image/png' };
+mkdirSync(SHOTS, { recursive: true });
+
+const server = http.createServer((req, res) => {
+  let p = decodeURIComponent(req.url.split('?')[0]);
+  if (p === '/') p = '/index.html';
+  const f = join(V2_DIR, p);
+  if (!f.startsWith(V2_DIR) || !existsSync(f)) { res.writeHead(404); return res.end('404'); }
+  res.writeHead(200, { 'Content-Type': MIME[extname(f)] || 'text/plain', 'Cache-Control': 'no-store' });
+  res.end(readFileSync(f));
+});
+await new Promise((r) => server.listen(PORT, r));
+const URL = `http://localhost:${PORT}/`;
+
+let pass = 0; let fail = 0;
+const ck = (name, ok) => { if (ok) { pass++; console.log('  ✓', name); } else { fail++; console.error('  ✗', name); } };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function waitFor(fn, ms = 12000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    try { const v = await fn(); if (v) return v; } catch { /* keep trying */ }
+    await sleep(300);
+  }
+  return null;
+}
+
+const { anon, serviceRole } = await getApiKeys();
+const ts = Date.now();
+const email = `physiq-v2-grip-${ts}@example.com`;
+const password = `Test!${ts}`;
+let uid;
+
+const localDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const TODAY = localDay(new Date(Date.now() + OFFSET_DAYS * 86400000));
+const PAST = localDay(new Date(Date.now() + (OFFSET_DAYS - 2) * 86400000));
+
+const browser = await puppeteer.launch({
+  headless: 'new', executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', args: ['--no-sandbox'],
+});
+const errors = [];
+const db = (q) => sql(q);
+const q = (table, where = '') => db(`select * from ${table} where user_id='${uid}' ${where} order by created_at`);
+
+try {
+  console.log('[1] Throwaway user');
+  const c = await fetch(`${PROJECT_URL}/auth/v1/admin/users`, { method: 'POST', headers: { apikey: serviceRole, Authorization: `Bearer ${serviceRole}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password, email_confirm: true }) });
+  uid = (await c.json()).id;
+  const tok = await (await fetch(`${PROJECT_URL}/auth/v1/token?grant_type=password`, { method: 'POST', headers: { apikey: anon, 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) })).json();
+  const session = { access_token: tok.access_token, refresh_token: tok.refresh_token, expires_at: Math.floor(Date.now() / 1000) + 30 * 86400, expires_in: tok.expires_in, token_type: 'bearer', user: tok.user };
+  await db(`insert into user_goals(user_id,calories,protein,carbs,fat,weight_target_low,weight_target_high,gym_goal) values('${uid}',3250,195,415,90,190,191,3);`);
+
+  const page = await browser.newPage();
+  await page.setViewport({ width: 393, height: 852, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  let offline = false;
+  await page.setRequestInterception(true);
+  page.on('request', (req) => {
+    if (offline && req.url().includes('/rest/v1/')) return req.abort('internetdisconnected');
+    return req.continue();
+  });
+  await page.evaluateOnNewDocument((k, v, off) => {
+    if (!localStorage.getItem(k)) localStorage.setItem(k, v);
+    const RD = Date;
+    const shift = off * 86400000;
+    class D extends RD {
+      constructor(...a) { if (a.length === 0) super(RD.now() + shift); else super(...a); }
+      static now() { return RD.now() + shift; }
+    }
+    window.Date = D;
+  }, 'sb-physiq-session', JSON.stringify(session), OFFSET_DAYS);
+
+  const text = (sel) => page.$eval(sel, (el) => el.textContent);
+  const setVal = async (sel, v) => { await page.click(sel, { clickCount: 3 }); await page.keyboard.press('Backspace'); if (v) await page.type(sel, v); };
+  const setDate = (sel, v) => page.$eval(sel, (el, x) => { el.value = x; el.dispatchEvent(new Event('change', { bubbles: true })); }, v);
+  const pick = (sel, v) => page.$eval(sel, (el, x) => { el.value = String(x); el.dispatchEvent(new Event('change', { bubbles: true })); }, v);
+  const wheel = (sel) => page.$eval(sel, (el) => el.value);
+  const sheetSets = () => page.$$eval('.sheet-layer .aset b', (els) => els.map((e) => e.textContent));
+  const logLabel = () => page.$eval('#gSave', (e) => e.textContent);
+  const sheetGone = () => waitFor(async () => (await page.$$('.sheet-layer')).length === 0);
+  const sheetUp = (sel) => waitFor(() => page.$(`.sheet-layer ${sel}`));
+  const chips = () => page.$$eval('#view-gym .session-chip, #view-gym .ex .set:not(.add)', (els) => els.map((e) => e.textContent));
+  const toastUndo = async () => { await page.waitForSelector('.toast-undo'); await page.click('.toast-undo'); };
+  const dbSets = () => q('gym_sets');
+  const shot = (name) => page.screenshot({ path: `${SHOTS}/${name}.png` });
+  const quiet = async () => { await page.evaluate(() => document.getElementById('toasts')?.replaceChildren()); await sleep(350); };
+
+  console.log('[2] Pull-ups get grip buttons');
+  await page.goto(`${URL}#gym`, { waitUntil: 'networkidle2' });
+  await waitFor(() => page.$eval('#view-gym', (el) => !el.hidden && el.querySelector('h1')));
+  const addEx = async (name) => {
+    await page.click('[data-act="addex"]'); await page.waitForSelector('#aName'); await sleep(300);
+    await page.type('#aName', name); await page.click('#aSave'); await sheetUp('#gSave'); await sleep(300);
+  };
+  await addEx('Pull-ups');
+  const pu = await waitFor(async () => (await q('gym_exercises')).find((e) => e.name === 'Pull-ups'));
+  const gripBtns = () => page.$$eval('.sheet-layer #gGrip [data-grip]', (els) => els.map((e) => `${e.textContent}${e.classList.contains('on') ? '*' : ''}`));
+  ck('three grip buttons, none on yet', (await gripBtns()).join('|') === 'Biceps|Open|Open biceps');
+  await page.click('#gBw');
+  await pick('#gR', 7);
+  await page.click('.sheet-layer #gGrip [data-grip="biceps"]');
+  ck('tapping Biceps turns it on', (await gripBtns()).join('|') === 'Biceps*|Open|Open biceps');
+  await shot('1-grip-picked');
+  await page.click('#gSave');
+  ck('set 1 saved with grip biceps', !!(await waitFor(async () => { const s = (await dbSets()).filter((x) => x.exercise_id === pu.id); return s.length === 1 && s[0].grip === 'biceps' && +s[0].weight_lbs === 0 && +s[0].reps === 7; })));
+  ck('grip stays on for the next set', (await gripBtns()).join('|') === 'Biceps*|Open|Open biceps');
+  ck('set list shows "Biceps grip"', !!(await waitFor(async () => (await page.$$eval('.sheet-layer .aset .note', (els) => els.map((e) => e.textContent))).includes('Biceps grip'))));
+  await sleep(700); // the Log button ignores a second tap within 600 ms
+  await page.click('.sheet-layer #gGrip [data-grip="open"]');
+  await pick('#gR', 6);
+  await page.click('#gSave');
+  ck('set 2 saved with grip open', !!(await waitFor(async () => (await dbSets()).some((x) => x.exercise_id === pu.id && x.grip === 'open' && +x.reps === 6))));
+  await page.click('.sheet-layer #gGrip [data-grip="open"]');
+  ck('tapping the lit one turns it off', (await gripBtns()).join('|') === 'Biceps|Open|Open biceps');
+  await pick('#gR', 5);
+  await sleep(700);
+  await page.click('#gSave');
+  ck('set 3 saved with no grip', !!(await waitFor(async () => (await dbSets()).some((x) => x.exercise_id === pu.id && x.grip === null && +x.reps === 5))));
+  const best = await waitFor(async () => { const t = await text('.sheet-layer #gInfo'); return t.includes('Grip not set') ? t : null; });
+  ck('best since Dec 1 is per grip', !!best && /Biceps grip\s*BW × 7/.test(best) && /Open grip\s*BW × 6/.test(best) && /Grip not set\s*BW × 5/.test(best));
+  await shot('2-three-sets');
+
+  console.log('[3] Edit a set\'s grip');
+  await page.$eval('.sheet-layer .aset:nth-of-type(3)', (b) => b.click());
+  await waitFor(() => page.$('.sheet-layer #eGrip'));
+  await sleep(300);
+  await page.click('.sheet-layer #eGrip [data-grip="open_biceps"]');
+  await page.click('#eSave');
+  ck('edited set now open_biceps', !!(await waitFor(async () => (await dbSets()).some((x) => x.exercise_id === pu.id && x.grip === 'open_biceps' && +x.reps === 5))));
+  await sleep(500);
+  await page.keyboard.press('Escape');
+  await sheetGone();
+  const chipText = await chips();
+  ck('Gym page chips show the grip', chipText.includes('BW × 7 · Biceps') && chipText.includes('BW × 6 · Open') && chipText.includes('BW × 5 · Open biceps'));
+  await shot('3-gym-page');
+
+  console.log('[4] Other exercises have no grip buttons');
+  await addEx('Dips');
+  ck('no grip buttons on Dips', !(await page.$('.sheet-layer #gGrip')));
+  await page.click('#gBw'); await pick('#gR', 10); await page.click('#gSave');
+  ck('Dips set saved with grip null', !!(await waitFor(async () => (await dbSets()).some((x) => x.grip === null && +x.reps === 10))));
+
+  const real = errors.filter((e) => !/favicon|net::ERR|Failed to load resource/i.test(e));
+  if (real.length) console.log('    page errors:', real);
+  ck('no page errors', real.length === 0);
+} catch (e) {
+  fail++; console.error('\nFATAL:', e.stack || e.message);
+} finally {
+  await browser.close();
+  server.close();
+  if (uid) {
+    const tables = ['weight_entries', 'food_log', 'gym_days', 'fasts', 'target_history', 'foods', 'gym_sets', 'gym_cardio', 'gym_exercises', 'user_goals'];
+    await db(tables.map((t) => `delete from ${t} where user_id='${uid}';`).join('\n')).catch(() => {});
+    await fetch(`${PROJECT_URL}/auth/v1/admin/users/${uid}`, { method: 'DELETE', headers: { apikey: serviceRole, Authorization: `Bearer ${serviceRole}` } });
+  }
+  console.log(`\nGYM GRIP: ${pass} passed, ${fail} failed   (screenshots: ${SHOTS})`);
+  process.exit(fail ? 1 : 0);
+}

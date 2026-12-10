@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   RESET_DAY, fmtSet, fmtNum, isBodyweight, e1rm, bestOf, bestSinceReset, lastTime, lastSet, sessionsByDay,
   sessionExercises, orderExercises, findDuplicate, validateSet, validateCardio, fmtCardio, sinceReset, daySummarySet,
+  GRIPS, hasGrips, gripLabel, fmtSetGrip, bestByGrip,
 } from '../js/lib/gym.js';
 
 const set = (exercise_id, date, w, reps, created_at) => ({ id: `${exercise_id}${date}${w}${reps}`, exercise_id, date, weight_lbs: w, reps, created_at });
@@ -129,4 +130,34 @@ test('cardio validation and formatting', () => {
   assert.ok(validateCardio({ name: 'Bike', minutes: '10', speed: 'x' }).error);
   assert.equal(fmtCardio({ exercise_name: 'Treadmill', duration_minutes: '20.0', speed_mph: '3.5', incline_pct: 5 }), 'Treadmill · 20 min · 3.5 mph · 5% incline');
   assert.equal(fmtCardio({ exercise_name: 'Bike', duration_minutes: 30, speed_mph: null, incline_pct: null }), 'Bike · 30 min');
+});
+
+test('grips: only pull-up / chin-up exercises get them', () => {
+  for (const name of ['Pull-ups', 'Pull ups', 'pullups', 'Weighted Pull-up', 'Chin-ups']) assert.equal(hasGrips({ name }), true, name);
+  for (const name of ['Lat Pulldown', 'Dips', 'Push-ups', 'Bench Press']) assert.equal(hasGrips({ name }), false, name);
+  assert.equal(hasGrips(null), false);
+});
+
+test('grips: set text adds the short grip; unknown or missing grip reads like before', () => {
+  assert.equal(fmtSetGrip({ weight_lbs: 0, reps: 7, grip: 'biceps' }), 'BW × 7 · Biceps');
+  assert.equal(fmtSetGrip({ weight_lbs: 0, reps: 6, grip: 'open_biceps' }), 'BW × 6 · Open biceps');
+  assert.equal(fmtSetGrip({ weight_lbs: 25, reps: 5, grip: null }), '25 × 5');
+  assert.equal(fmtSetGrip({ weight_lbs: 0, reps: 5, grip: 'nonsense' }), 'BW × 5');
+  assert.equal(gripLabel('open'), 'Open grip');
+  assert.deepEqual(GRIPS.map((g) => g.key), ['biceps', 'open', 'open_biceps']);
+});
+
+test('grips: best since the reset is kept per grip, no-grip sets last', () => {
+  const s = [
+    { id: '1', exercise_id: 'p', date: '2026-12-10', weight_lbs: 0, reps: 7, grip: 'biceps' },
+    { id: '2', exercise_id: 'p', date: '2026-12-10', weight_lbs: 0, reps: 6, grip: null },
+    { id: '3', exercise_id: 'p', date: '2026-12-10', weight_lbs: 0, reps: 9, grip: 'open' },
+    { id: '4', exercise_id: 'p', date: '2026-12-11', weight_lbs: 0, reps: 8, grip: 'biceps' },
+    { id: '5', exercise_id: 'p', date: '2026-11-20', weight_lbs: 0, reps: 20, grip: 'open' },
+  ];
+  const b = bestByGrip(s, 'p');
+  assert.deepEqual(b.map((g) => g.grip), ['biceps', 'open', null]);
+  assert.equal(b[0].best.bodyweight.id, '4');
+  assert.equal(b[1].best.bodyweight.id, '3');
+  assert.equal(b[2].best.bodyweight.id, '2');
 });

@@ -5,6 +5,7 @@ import { gymWeek } from '../lib/week.js';
 import {
   RESET_DAY, fmtSet, fmtNum, isBodyweight, sinceReset, sessionExercises, orderExercises, lastTime, lastSet, setsOf,
   sessionsByDay, bestSinceReset, findDuplicate, cleanName, validateSet, validateCardio, fmtCardio, parseNum,
+  GRIPS, hasGrips, gripOf, gripLabel, fmtSetGrip, bestByGrip,
 } from '../lib/gym.js';
 import { esc, sheet, toast, busy, confirmSheet } from '../ui.js';
 import * as settings from './settings.js';
@@ -38,12 +39,12 @@ const nowIso = () => new Date().toISOString();
 
 // ---------- rendering ----------
 function chip(s) {
-  return `<button class="set" data-act="editset" data-id="${esc(s.id)}">${esc(fmtSet(s))}</button>`;
+  return `<button class="set" data-act="editset" data-id="${esc(s.id)}">${esc(fmtSetGrip(s))}</button>`;
 }
 
 function lastLine(exerciseId, day) {
   const lt = lastTime(sets(), exerciseId, day);
-  return lt ? `Last time: ${esc(fmtSet(lt.best))}` : 'First time since the reset';
+  return lt ? `Last time: ${esc(fmtSetGrip(lt.best))}` : 'First time since the reset';
 }
 
 function sessionCard(day) {
@@ -68,7 +69,7 @@ function exerciseRows() {
   const all = sets();
   return orderExercises(exercises(), all).map((e) => {
     const last = lastSet(all, e.id);
-    const sub = last ? `Last: ${esc(fmtSet(last))} · ${esc(fmtDay(last.date, 'short'))}` : 'No sets yet';
+    const sub = last ? `Last: ${esc(fmtSetGrip(last))} · ${esc(fmtDay(last.date, 'short'))}` : 'No sets yet';
     return `<button class="ex row exrow" data-act="log" data-ex="${esc(e.id)}">
       <div><div class="n">${esc(e.name)}</div><div class="last">${sub}</div></div><div class="chev">›</div></button>`;
   }).join('');
@@ -119,6 +120,28 @@ function validDay(v) {
   return /^\d{4}-\d{2}-\d{2}$/.test(v) && v >= RESET_DAY && v <= today();
 }
 
+// Grip buttons (pull-ups). One can be on; tapping the one that's on turns it off (grip not set).
+function gripRow(id, current) {
+  return `<div class="grip-box"><div class="grip-lbl">Grip</div>
+    <div class="seg grip-seg" id="${id}" role="group" aria-label="Grip">${GRIPS.map((g) => `<button type="button" data-grip="${g.key}" class="${g.key === current ? 'on' : ''}" aria-pressed="${g.key === current}">${esc(g.short)}</button>`).join('')}</div></div>`;
+}
+
+/** Wire a gripRow: calls onPick(key | null) and repaints the buttons. */
+function wireGrip(box, getCurrent, onPick) {
+  if (!box) return;
+  const paint = () => box.querySelectorAll('[data-grip]').forEach((b) => {
+    const on = b.dataset.grip === getCurrent();
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+  box.querySelectorAll('[data-grip]').forEach((b) => {
+    b.onclick = () => { onPick(b.dataset.grip === getCurrent() ? null : b.dataset.grip); paint(); };
+  });
+}
+
+/** What shows after a set in the lists: its grip, then its note. */
+const setExtra = (s) => [gripLabel(s.grip), s.notes].filter(Boolean).join(' · ');
+
 // ---------- exercise sheet: stays open while he works through his sets ----------
 // The next set is filled in from the one he just did, so most sets are one tap on "Log set". Weight and
 // reps are the iPhone's own spin wheels (native <select>), with −/+ buttons for the usual one-step change.
@@ -162,6 +185,8 @@ function openExerciseSheet(exerciseId) {
       let bw = prefill ? isBodyweight(prefill) : false;
       let weight = prefill && !bw ? Number(prefill.weight_lbs) : null;
       let reps = prefill ? Number(prefill.reps) : null;
+      const grips = hasGrips(exercise);
+      let grip = grips && prefill && gripOf(prefill.grip) ? prefill.grip : null;
       body.innerHTML = `
         <div class="last" id="gLast"></div>
         <div id="gToday" class="aset-list"></div>
@@ -180,6 +205,7 @@ function openExerciseSheet(exerciseId) {
           <select id="gR" class="wheel" aria-label="Reps"></select>
           <button class="step" data-rstep="1" aria-label="One rep more">+1</button>
         </div>
+        ${grips ? gripRow('gGrip', grip) : ''}
         <button class="link more-link" id="gMore">Different day or a note</button>
         <div id="gMoreBox" hidden>
           ${dateField('gD', day0)}
@@ -221,6 +247,7 @@ function openExerciseSheet(exerciseId) {
         $('#gWType').hidden = bw;
       };
       $('#gMore').onclick = () => { $('#gMoreBox').hidden = false; $('#gMore').hidden = true; };
+      wireGrip($('#gGrip'), () => grip, (k) => { grip = k; });
 
       let fresh = null;
       const paintSets = () => {
@@ -228,13 +255,13 @@ function openExerciseSheet(exerciseId) {
         const list = setsOf(sets(), exerciseId).filter((s) => s.date === day);
         const head = day === today() ? 'Today' : fmtDay(day, 'short');
         $('#gToday').innerHTML = list.length
-          ? `<h3>${esc(head)}</h3>${list.map((s, i) => `<button class="aset${s.id === fresh ? ' fresh' : ''}" data-act="editset" data-id="${esc(s.id)}"><span class="i">${i + 1}</span><b>${esc(fmtSet(s))}</b>${s.notes ? `<span class="note">${esc(s.notes)}</span>` : ''}<span class="chev">›</span></button>`).join('')}`
+          ? `<h3>${esc(head)}</h3>${list.map((s, i) => `<button class="aset${s.id === fresh ? ' fresh' : ''}" data-act="editset" data-id="${esc(s.id)}"><span class="i">${i + 1}</span><b>${esc(fmtSet(s))}</b>${setExtra(s) ? `<span class="note">${esc(setExtra(s))}</span>` : ''}<span class="chev">›</span></button>`).join('')}`
           : '';
         btn.textContent = `Log set ${list.length + 1}`;
         $('#gLast').innerHTML = lastLine(exerciseId, day);
       };
       const info = $('#gInfo');
-      const paint = () => { paintSets(); info.innerHTML = exerciseInfo(exerciseId); };
+      const paint = () => { paintSets(); info.innerHTML = exerciseInfo(exerciseId, grips); };
       paint();
       dayIn.addEventListener('change', paintSets);
       unsub = store.on('change', (changed) => { if (changed.has('gym_sets')) paint(); });
@@ -254,7 +281,7 @@ function openExerciseSheet(exerciseId) {
         lastTap = t;
         hint.textContent = '';
         const row = store.put('gym_sets', {
-          exercise_id: exerciseId, date: day, weight_lbs: v.weight, reps: v.reps,
+          exercise_id: exerciseId, date: day, weight_lbs: v.weight, reps: v.reps, grip: grips ? grip : null,
           notes: cleanName($('#gN').value) || null, is_pr: false, created_at: nowIso(),
         });
         $('#gN').value = '';
@@ -270,14 +297,26 @@ function openExerciseSheet(exerciseId) {
   });
 }
 
-function exerciseInfo(exerciseId) {
+function exerciseInfo(exerciseId, grips = false) {
   const all = sets();
-  const best = bestSinceReset(all, exerciseId);
   const lines = [];
-  if (best.weighted) lines.push(['Weighted', fmtSet(best.weighted)]);
-  if (best.bodyweight) lines.push(['Bodyweight', fmtSet(best.bodyweight)]);
+  const byGrip = grips ? bestByGrip(all, exerciseId) : [];
+  if (byGrip.some((g) => g.grip)) {
+    // Pull-ups with grips: one line per grip (a biceps-grip 7 and an open-grip 7 are different lifts).
+    for (const { grip, best } of byGrip) {
+      const name = grip ? gripLabel(grip) : 'Grip not set';
+      const both = best.weighted && best.bodyweight;
+      if (best.weighted) lines.push([both ? `${name}, weighted` : name, fmtSet(best.weighted)]);
+      if (best.bodyweight) lines.push([both ? `${name}, bodyweight` : name, fmtSet(best.bodyweight)]);
+    }
+  } else {
+    const best = bestSinceReset(all, exerciseId);
+    if (best.weighted) lines.push(['Weighted', fmtSet(best.weighted)]);
+    if (best.bodyweight) lines.push(['Bodyweight', fmtSet(best.bodyweight)]);
+  }
+  const labelled = lines.length > 1 || byGrip.some((g) => g.grip);
   const bestHtml = lines.length
-    ? `<div class="set-section"><h3>Best since Dec 1</h3>${lines.map(([k, v]) => `<div class="set-line">${lines.length > 1 ? `<span>${k}</span>` : ''}<b>${esc(v)}</b></div>`).join('')}</div>`
+    ? `<div class="set-section"><h3>Best since Dec 1</h3>${lines.map(([k, v]) => `<div class="set-line">${labelled ? `<span>${esc(k)}</span>` : ''}<b>${esc(v)}</b></div>`).join('')}</div>`
     : '<div class="set-section"><h3>Best since Dec 1</h3><p class="hint">No sets yet.</p></div>';
   const days = sessionsByDay(all, exerciseId).slice(0, 8);
   const hist = days.length
@@ -291,6 +330,8 @@ function openSetSheet({ set }) {
   if (!set) return;
   const exercise = exById(set.exercise_id);
   const bwStart = isBodyweight(set);
+  const grips = hasGrips(exercise);
+  let grip = gripOf(set.grip) ? set.grip : null;
   sheet({
     title: exercise ? exercise.name : 'Set',
     render(body, close) {
@@ -303,12 +344,14 @@ function openSetSheet({ set }) {
           <div class="field-row"><label for="eR">Reps</label>
             <input id="eR" class="field" type="text" inputmode="decimal" autocomplete="off" value="${esc(fmtNum(set.reps))}"></div>
         </div>
+        ${grips ? gripRow('eGrip', grip) : ''}
         ${dateField('eD', set.date)}
         ${field('eN', 'Note (optional)', `type="text" autocomplete="off" maxlength="200" value="${esc(set.notes || '')}"`)}
         <p class="hint err" id="eHint"></p>
         <div class="btns"><button class="btn danger" id="eDel">Delete</button><button class="btn" id="eSave">Save</button></div>`;
       const bw = body.querySelector('#eBw');
       const hint = body.querySelector('#eHint');
+      wireGrip(body.querySelector('#eGrip'), () => grip, (k) => { grip = k; });
       bw.onclick = () => {
         const on = bw.getAttribute('aria-checked') !== 'true';
         bw.setAttribute('aria-checked', String(on));
@@ -324,7 +367,7 @@ function openSetSheet({ set }) {
         if (!validDay(day)) { hint.textContent = 'Pick a day from Dec 1 up to today'; return; }
         done = true;
         busy(btn, Promise.resolve().then(() => {
-          store.put('gym_sets', { ...set, date: day, weight_lbs: v.weight, reps: v.reps, notes: cleanName(body.querySelector('#eN').value) || null, is_pr: false });
+          store.put('gym_sets', { ...set, date: day, weight_lbs: v.weight, reps: v.reps, grip: grips ? grip : (set.grip ?? null), notes: cleanName(body.querySelector('#eN').value) || null, is_pr: false });
           close();
           toast('Set updated');
         }));

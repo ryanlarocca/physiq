@@ -13,6 +13,24 @@ export function fmtSet(set) {
   return `${isBodyweight(set) ? 'BW' : fmtNum(set.weight_lbs)} × ${fmtNum(set.reps)}`;
 }
 
+// Grips (Ryan 2026-12-10): which grip a pull-up set used. Stored in gym_sets.grip (null = not set).
+// Only pull-up / chin-up exercises show the grip buttons.
+export const GRIPS = [
+  { key: 'biceps', label: 'Biceps grip', short: 'Biceps' },
+  { key: 'open', label: 'Open grip', short: 'Open' },
+  { key: 'open_biceps', label: 'Open biceps grip', short: 'Open biceps' },
+];
+const GRIP_EXERCISE = /\b(?:pull|chin)[\s-]?ups?\b/i;
+export const hasGrips = (exercise) => !!exercise && GRIP_EXERCISE.test(String(exercise.name || ''));
+export const gripOf = (key) => GRIPS.find((g) => g.key === key) || null;
+export const gripLabel = (key) => (gripOf(key) ? gripOf(key).label : '');
+
+/** fmtSet plus the grip, short: "BW × 7 · Biceps". Sets with no grip read like fmtSet. */
+export function fmtSetGrip(set) {
+  const g = gripOf(set.grip);
+  return g ? `${fmtSet(set)} · ${g.short}` : fmtSet(set);
+}
+
 /** Estimated one-rep max (Epley). Only meaningful for weighted sets. */
 export const e1rm = (set) => Number(set.weight_lbs) * (1 + Number(set.reps) / 30);
 
@@ -53,6 +71,22 @@ export function bestOf(sets) {
 
 /** Best since the reset for one exercise. */
 export const bestSinceReset = (sets, exerciseId) => bestOf(setsOf(sets, exerciseId));
+
+/**
+ * Best since the reset, one entry per grip used, in GRIPS order; sets with no grip come last
+ * (grip null). [{ grip, best: { weighted, bodyweight } }]
+ */
+export function bestByGrip(sets, exerciseId) {
+  const groups = new Map();
+  for (const s of setsOf(sets, exerciseId)) {
+    const k = gripOf(s.grip) ? s.grip : null;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(s);
+  }
+  return [...GRIPS.map((g) => g.key), null]
+    .filter((k) => groups.has(k))
+    .map((k) => ({ grip: k, best: bestOf(groups.get(k)) }));
+}
 
 /** The one set that stands for a day: the best weighted set, else the most-reps bodyweight set. */
 export function daySummarySet(sets) {

@@ -2,7 +2,7 @@
 import { store } from '../store.js';
 import { fmtDay } from '../lib/dates.js';
 import { esc, fmt, sheet } from '../ui.js';
-import { sortSets } from '../lib/gym.js';
+import { sortSets, gripOf } from '../lib/gym.js';
 import { SINCE_DAY, bestByDay, dayNum, dayOfNum, xDomain } from '../lib/trend.js';
 import { lineChart, niceDomain, dayTicks, attachScrub } from '../lib/chart.js';
 
@@ -11,7 +11,7 @@ const COLLAPSED = 8;
 const num = (n) => String(+Number(n).toFixed(1));
 
 const valueText = (mode, v) => (mode === 'weighted' ? `${fmt.cal(v)} lb` : `${num(v)} reps`);
-const setText = (s) => `${Number(s.weight_lbs) > 0 ? num(s.weight_lbs) : 'BW'} × ${num(s.reps)}`;
+const setText = (s) => `${Number(s.weight_lbs) > 0 ? num(s.weight_lbs) : 'BW'} × ${num(s.reps)}${gripOf(s.grip) ? ` · ${gripOf(s.grip).short}` : ''}`;
 
 /** Exercises with sets on or after SINCE_DAY, most recently trained first. */
 function summaries() {
