@@ -123,7 +123,7 @@ function validDay(v) {
 // Grip buttons (pull-ups). One can be on; tapping the one that's on turns it off (grip not set).
 function gripRow(id, current) {
   return `<div class="grip-box"><div class="grip-lbl">Grip</div>
-    <div class="seg grip-seg" id="${id}" role="group" aria-label="Grip">${GRIPS.map((g) => `<button type="button" data-grip="${g.key}" class="${g.key === current ? 'on' : ''}" aria-pressed="${g.key === current}">${esc(g.short)}</button>`).join('')}</div></div>`;
+    <div class="seg grip-seg" id="${id}" role="group" aria-label="Grip">${GRIPS.map((g) => `<button type="button" data-grip="${g.key}" class="${g.key === current ? 'on' : ''}" aria-pressed="${g.key === current}">${esc(g.label)}</button>`).join('')}</div></div>`;
 }
 
 /** Wire a gripRow: calls onPick(key | null) and repaints the buttons. */

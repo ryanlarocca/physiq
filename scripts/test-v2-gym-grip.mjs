@@ -111,15 +111,15 @@ try {
   await addEx('Pull-ups');
   const pu = await waitFor(async () => (await q('gym_exercises')).find((e) => e.name === 'Pull-ups'));
   const gripBtns = () => page.$$eval('.sheet-layer #gGrip [data-grip]', (els) => els.map((e) => `${e.textContent}${e.classList.contains('on') ? '*' : ''}`));
-  ck('three grip buttons, none on yet', (await gripBtns()).join('|') === 'Biceps|Open|Open biceps');
+  ck('three grip buttons, none on yet', (await gripBtns()).join('|') === 'Biceps grip|Open grip|Open biceps grip');
   await page.click('#gBw');
   await pick('#gR', 7);
   await page.click('.sheet-layer #gGrip [data-grip="biceps"]');
-  ck('tapping Biceps turns it on', (await gripBtns()).join('|') === 'Biceps*|Open|Open biceps');
+  ck('tapping Biceps turns it on', (await gripBtns()).join('|') === 'Biceps grip*|Open grip|Open biceps grip');
   await shot('1-grip-picked');
   await page.click('#gSave');
   ck('set 1 saved with grip biceps', !!(await waitFor(async () => { const s = (await dbSets()).filter((x) => x.exercise_id === pu.id); return s.length === 1 && s[0].grip === 'biceps' && +s[0].weight_lbs === 0 && +s[0].reps === 7; })));
-  ck('grip stays on for the next set', (await gripBtns()).join('|') === 'Biceps*|Open|Open biceps');
+  ck('grip stays on for the next set', (await gripBtns()).join('|') === 'Biceps grip*|Open grip|Open biceps grip');
   ck('set list shows "Biceps grip"', !!(await waitFor(async () => (await page.$$eval('.sheet-layer .aset .note', (els) => els.map((e) => e.textContent))).includes('Biceps grip'))));
   await sleep(700); // the Log button ignores a second tap within 600 ms
   await page.click('.sheet-layer #gGrip [data-grip="open"]');
@@ -127,7 +127,7 @@ try {
   await page.click('#gSave');
   ck('set 2 saved with grip open', !!(await waitFor(async () => (await dbSets()).some((x) => x.exercise_id === pu.id && x.grip === 'open' && +x.reps === 6))));
   await page.click('.sheet-layer #gGrip [data-grip="open"]');
-  ck('tapping the lit one turns it off', (await gripBtns()).join('|') === 'Biceps|Open|Open biceps');
+  ck('tapping the lit one turns it off', (await gripBtns()).join('|') === 'Biceps grip|Open grip|Open biceps grip');
   await pick('#gR', 5);
   await sleep(700);
   await page.click('#gSave');

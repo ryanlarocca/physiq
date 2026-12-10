@@ -33,7 +33,7 @@
 .hint.err { color: var(--danger); min-height: 18px; }
 .grip-box { margin-top: 14px; }
 .grip-lbl { font-size: 16px; font-weight: 600; margin-bottom: 8px; }
-.grip-seg button { font-size: 14px; white-space: nowrap; padding: 0 6px; }
+.grip-seg button { flex: 1 1 auto; font-size: 14px; line-height: 1.15; padding: 4px 8px; }
 .hist-day { padding: 8px 0; border-bottom: 1px solid var(--line); }
 .hist-day:last-child { border-bottom: 0; }
 .hist-day .muted { color: var(--muted); font-size: 13px; }
